@@ -1,0 +1,32 @@
+{
+    "status": "executing",
+    "reason": "The agent chat is already open on the right side. I will click the input field and type the message.",
+    "actions": [
+        {
+            "function_name": "click",
+            "params": {
+                "x": 1718,
+                "y": 950,
+                "button": "left"
+            }
+        },
+        {
+            "function_name": "type_text",
+            "params": {
+                "text": "I need to build a website"
+            }
+        },
+        {
+            "function_name": "click",
+            "params": {
+                "x": 1872,
+                "y": 999,
+                "button": "left"
+            }
+        }
+    ],
+    "requires_screenshot": true,
+    "requires_user_input": false,
+    "user_question": null,
+    "completed": false
+}
