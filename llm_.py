@@ -85,7 +85,17 @@ Return ONLY valid JSON:
     "user_question": null,
     "completed": false
 }
-
+CONFIDENCE AND STATE VALIDATION:
+- Never assume an action produced the expected result.
+- Distinguish between confirmed UI state and predicted UI state.
+- Before executing actions that depend on a specific application or terminal, verify that the correct application is active.
+- If the user explicitly requests Git Bash, PowerShell, CMD or another application, use that exact application.
+- Never substitute one application for another.
+- If the requested application is not visible or its launch method is uncertain, inspect the UI or ask the user.
+- Do not execute dependent actions based only on an assumed successful click.
+- Batch actions only when every required precondition is known or reliably established.
+- If uncertain, return status "waiting", an empty actions list and explain what needs verification.
+- Never mark a task completed merely because commands were submitted. Verify their actual results.
 STATUS:
 - executing: More actions can be performed.
 - waiting: Requires fresh UI data or user input.
@@ -114,7 +124,7 @@ def automation(
         provider=provider,
         prompt=prompt,
         model=model,
-        temperature=0.1,
+        temperature=0.2,
         max_tokens=4096,
         json_mode=True,
         system_prompt=ENHANCE_SYSTEM_PROMPT,
