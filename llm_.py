@@ -106,7 +106,8 @@ def automation(
     """Extract UI elements from extract_ui.py, enhance them via routers, and store in elements.json."""
     extracted_ui_elements: list[dict] = list(extract_ui())
 
-    prompt = f"""in new terminal can you add,commit with a message,push my current code to github already configured just need to push
+    prompt = f"""now first open git bash not cmd or any other
+    then in new terminal can you add,commit with a message,push my current code to github already configured just need to push
         this is the extracted ui elements : {extracted_ui_elements}"""
 
     response= chat_completion(
