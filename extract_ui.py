@@ -9,7 +9,6 @@ def extract_ui() -> list[dict]:
         raise RuntimeError("No foreground window found")
     desktop = Desktop(backend="uia")
     window = desktop.window(handle=hwnd)
-    print("Current window:", window.window_text())
     elements = []
     for element in window.descendants():
         try:
@@ -30,7 +29,6 @@ def extract_ui() -> list[dict]:
                 ]
             }
             elements.append(item)
-            print(item)
         except Exception:
             continue
     return elements

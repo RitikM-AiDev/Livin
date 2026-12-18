@@ -158,8 +158,8 @@ def get_screen_size():
     return user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
     
 def antigravity_small_automation():
-    click(1872, 999)
-
+    click(1489, 487)
 if __name__ == "__main__":
-    antigravity_small_automation()
+        time.sleep(3)
+        antigravity_small_automation()
 
