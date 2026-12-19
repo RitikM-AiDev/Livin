@@ -9,6 +9,11 @@ from openai import OpenAI
 load_dotenv(override=True)
 
 PROVIDERS = {
+    "ollama": {
+        "type": "ollama",
+        "base_url": "http://localhost:11434/v1",
+        "default_model": "qwen3.5:4b",
+    },
     "openai": {
         "type": "openai",
         "env_keys": ("OPENAI_API_KEY", "openai_api_key"),
@@ -41,6 +46,7 @@ PROVIDERS = {
     },
 }
 
+
 PROVIDER_ALIASES = {
     "huggingface": "hf",
     "hugging_face": "hf",
@@ -58,18 +64,16 @@ def normalize_provider(provider: str) -> str:
 
 
 def get_api_key(provider: str) -> str:
-    """Look up the API key for a provider from environment variables."""
     key = normalize_provider(provider)
+    if key == "ollama":
+        return "ollama"
     env_keys = PROVIDERS[key]["env_keys"]
     for env_key in env_keys:
         value = os.getenv(env_key)
         if value:
             return value
     raise ValueError(f"API key not found for '{key}'. Expected one of: {', '.join(env_keys)}")
-
-
 def get_client(provider: str):
-    """Create a client instance for the requested provider."""
     key = normalize_provider(provider)
     cfg = PROVIDERS[key]
     api_key = get_api_key(key)
@@ -120,7 +124,7 @@ def chat_completion(provider, prompt, model=None, image_bytes=None, mime_type="i
             content.append({"type": "image_url", "image_url": {"url": f"data:{mime_type};base64,{encoded}"}})
         messages = ([{"role": "system", "content": system_prompt}] if system_prompt else []) + [{"role": "user", "content": content}]
         kwargs = {"model": model, "messages": messages, "temperature": temperature, "max_tokens": max_tokens}
-        if json_mode and key in ("openai", "groq"):
+        if json_mode and key in ("openai", "groq","ollama"):
             kwargs["response_format"] = {"type": "json_object"}
         response = client.chat_completion(**kwargs) if cfg["type"] == "hf" else client.chat.completions.create(**kwargs)
         raw = response.choices[0].message.content or ""

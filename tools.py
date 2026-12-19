@@ -124,6 +124,16 @@ def long_press_key(key: int, duration: float = 2.0):
 def type_text(text: str, interval: float = 0.01):
     with mouse_lock:
         for char in text:
+            if char == "\n":
+                press_key(0x0D, delay=0.02)
+                time.sleep(interval)
+                continue
+            if char == "\t":
+                press_key(0x09, delay=0.02)
+                time.sleep(interval)
+                continue
+            if char == "\r":
+                continue
             code = ord(char)
             if code > 0xFFFF:
                 raise ValueError("Characters outside the BMP are not supported")
@@ -154,11 +164,27 @@ def drag(start_x: int, start_y: int, end_x: int, end_y: int, duration: float = 1
         finally:
             user32.mouse_event(0x0004, 0, 0, 0, 0)
 
+def scroll(direction: str = "down", amount: int = 500, x: int | None = None, y: int | None = None):
+    direction = direction.lower()
+    if direction not in ("up", "down"):
+        raise ValueError("Direction must be 'up' or 'down'")
+    step = abs(int(amount))
+    if step == 0:
+        return
+    delta = step if step >= 120 else step * 120
+    if direction == "down":
+        delta = -delta
+    with mouse_lock:
+        if x is not None and y is not None:
+            move_cursor(int(x), int(y))
+            time.sleep(0.05)
+        user32.mouse_event(0x0800, 0, 0, delta & 0xFFFFFFFF, 0)
+
 def get_screen_size():
     return user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
     
 def antigravity_small_automation():
-    click(1489, 487)
+    click(27,27)
 if __name__ == "__main__":
         time.sleep(3)
         antigravity_small_automation()

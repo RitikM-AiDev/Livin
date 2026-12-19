@@ -1,4 +1,5 @@
 
+from time import time
 import ctypes
 from pywinauto import Desktop
 
@@ -29,9 +30,11 @@ def extract_ui() -> list[dict]:
                 ]
             }
             elements.append(item)
+            print(elements)
         except Exception:
             continue
     return elements
-
+import time
 if __name__ == "__main__":
+    time.sleep(3)
     extract_ui()
