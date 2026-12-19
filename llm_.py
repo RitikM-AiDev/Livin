@@ -208,7 +208,7 @@ def automation(
     previous_action = None
     action_history = []
     task = """
-    push current all code to github 
+    open new push current all code to github 
      """
     for cycle in range(max_cycles):
         print(f"\n--- CYCLE {cycle + 1}/{max_cycles} ---")
