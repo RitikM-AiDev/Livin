@@ -6,7 +6,7 @@ from io import BytesIO
 from routers import chat_completion
 from tools import click, left_click, right_click, move_cursor, press_key, press_keys, long_press_key, type_text, drag, scroll
 
-PROVIDER = "gemini"
+PROVIDER = "ollama"
 MODEL = None
 def write_file_content(path: str, content: str):
     with open(path, "w", encoding="utf-8") as f:
@@ -35,26 +35,30 @@ AVAILABLE_ACTIONS = {
 
 ENHANCE_SYSTEM_PROMPT = """
 You are Livin, a Windows desktop automation agent.
-Identify UI elements visually from the attached SCREENSHOT and execute the requested task step by step.
+Look carefully at the attached SCREENSHOT and execute the requested task step by step.
+
+AVAILABLE FUNCTIONS (use exact function_name and params keys):
+- click: {"function_name": "click", "coord_space": "normalized", "bbox": [left, top, right, bottom], "params": {"button": "left"}}
+- type_text: {"function_name": "type_text", "params": {"text": "text to type"}}
+- press_key: {"function_name": "press_key", "params": {"key": "enter"}}
+- press_keys: {"function_name": "press_keys", "params": {"keys": [17, 16, 80]}}
+- scroll: {"function_name": "scroll", "coord_space": "normalized", "bbox": [0, 0, 1000, 1000], "params": {"direction": "down", "amount": 500}}
+- write_file: {"function_name": "write_file", "params": {"path": "file.py", "content": "..."}}
+- wait: {"function_name": "wait", "params": {"seconds": 2}}
 
 COORDINATE RULES:
 1. Visually locate the target UI element on the attached SCREENSHOT using normalized 0-1000 coordinates (0,0 = top-left, 1000,1000 = bottom-right) and return "bbox": [left, top, right, bottom] with "coord_space": "normalized".
-2. Python will automatically convert normalized [left, top, right, bottom] into exact desktop coordinates:
+2. Python converts normalized [left, top, right, bottom] into exact desktop coordinates:
    center_x = (left + right) / 2, center_y = (top + bottom) / 2
    desktop_x = round((center_x / 1000) * SCREEN_WIDTH), desktop_y = round((center_y / 1000) * SCREEN_HEIGHT).
-3. Never invent coordinates or reuse coordinates from previous screenshots.
-4. Check ACTION_HISTORY and the current SCREENSHOT before acting: if a previous click did not focus an input box or typed text did not appear on the new screenshot, click the input box again at its visible location before typing.
-5. MODALS & OVERLAYS: Whenever a modal, popup, or overlay is visible, read ALL text and buttons inside it BEFORE closing it. If the modal contains a button that helps the task (such as "View Latest Episode", "Watch Now", "Play", "Continue", "Accept"), click that button instead of closing the modal with 'X'. Only close a modal if it is an unrelated ad or blocker.
-6. SWITCH STRATEGY IF STUCK: If one approach or click does not work after 1-2 tries (or if you see a LOOP_WARNING), do NOT repeat the same click or alternate between the same two clicks. Switch to a different method to achieve the same goal (e.g., click a different button/link inside the modal or page, scroll, use keyboard navigation like Tab/Enter, or use the search/address bar).
-6. In VS Code / Antigravity, if the terminal profile dropdown is hard to click, you can open Command Palette (press_keys [17, 16, 80]), type "Terminal: Select Default Profile" or "Git Bash", and press enter.
-7. Do not execute Git commands until Git Bash is visibly verified as the active terminal on screen.
-8. To type text or commands, use "type_text" with {"text": "..."} followed by "press_key" with {"key": "enter"}; use "press_keys" only for modifier key combos like [17, 16, 80].
-9. To create or update code/text files cleanly without editor auto-indent issues, use "write_file" with {"path": "demo1.py", "content": "..."}, then click the terminal and run the file with "type_text" + "press_key" ("enter").
-10. To scroll a page or list, use "scroll" with {"direction": "down"|"up", "amount": 500} (optionally with "bbox" or "x","y" over the target area).
-11. STRICT COMPLETION VERIFICATION:
+3. Describe ONLY UI elements you actually see in the screenshot—never invent modals or overlays.
+4. Check ACTION_HISTORY and the current SCREENSHOT before acting: if a previous click did not focus an input box or typed text did not appear, click the input box again at its visible location before typing.
+5. MODALS & OVERLAYS: Whenever a real modal or popup is visible, read ALL text and buttons inside it BEFORE closing it. Click goal-relevant buttons (like "View Latest Episode", "Watch Now", "Play", "Continue", "Accept") instead of closing with 'X'.
+6. SWITCH STRATEGY IF STUCK: If one approach does not work after 1-2 tries (or if you see a LOOP_WARNING), switch to a different method (e.g., use Command Palette press_keys [17, 16, 80], keyboard shortcuts, search bar, or a different visible button).
+7. Do not execute Git commands until the required terminal (e.g., cmd or Git Bash) is visibly verified on screen.
+8. STRICT COMPLETION VERIFICATION:
    - NEVER set "completed": true in the same step that returns "actions". Always return "completed": false when executing actions, then verify on the NEXT cycle's fresh screenshot.
-   - ONLY set "completed": true with "actions": [] AFTER visually confirming on the CURRENT screenshot that the entire task succeeded (for example, on ChatGPT, your typed question is visibly sent in the conversation and/or a response is appearing).
-   - When setting "completed": true, you MUST fill "verification_evidence" with what you directly see in the current screenshot proving completion.
+   - ONLY set "completed": true with "actions": [] AFTER visually confirming on the CURRENT screenshot that the entire task succeeded, and fill "verification_evidence" with what you directly see.
 
 Return ONLY valid JSON:
 {
@@ -76,10 +80,15 @@ Return ONLY valid JSON:
 }
 """
 
-def capture_screen():
+def capture_screen(max_width: int = 1280):
     screenshot = pyautogui.screenshot()
-    screenshot_width, screenshot_height = screenshot.size
     screen_width, screen_height = pyautogui.size()
+    if max_width and screenshot.width > max_width:
+        scale = max_width / screenshot.width
+        screenshot = screenshot.resize(
+            (max_width, max(1, round(screenshot.height * scale)))
+        )
+    screenshot_width, screenshot_height = screenshot.size
     buffer = BytesIO()
     screenshot.save(buffer, format="PNG")
     image_bytes = buffer.getvalue()
@@ -152,6 +161,33 @@ def resolve_action_coordinates(action: dict, dimensions: dict, crop_offset=(0, 0
     return params
 
 
+def normalize_action_params(function_name: str, params: dict) -> dict:
+    """Normalize common LLM parameter variations so actions do not crash on small key mismatches."""
+    p = dict(params or {})
+    if function_name == "press_keys":
+        raw = p.get("keys") if "keys" in p else p.get("key")
+        if raw is None:
+            raise ValueError("press_keys requires 'keys' or 'key'")
+        p = {"keys": raw if isinstance(raw, list) else [raw]}
+    elif function_name == "press_key":
+        raw = p.get("key") if "key" in p else p.get("keys")
+        if isinstance(raw, list) and raw:
+            raw = raw[0]
+        if raw is None:
+            raise ValueError("press_key requires 'key'")
+        p["key"] = raw
+        p.pop("keys", None)
+    elif function_name in ("left_click", "right_click", "move_cursor"):
+        p = {k: p[k] for k in ("x", "y") if k in p}
+    elif function_name == "type_text":
+        if "text" not in p:
+            for alt in ("content", "command", "value"):
+                if alt in p:
+                    p["text"] = p.pop(alt)
+                    break
+    return p
+
+
 def _actions_similar(a1: list[dict], a2: list[dict], tol: int = 25) -> bool:
     if len(a1) != len(a2) or not a1:
         return False
@@ -208,7 +244,7 @@ def automation(
     previous_action = None
     action_history = []
     task = """
-    open new push current all code to github 
+    open new cmd and git add,commit with a meaning full message by seeing the all modified files and   push current all code to github 
      """
     for cycle in range(max_cycles):
         print(f"\n--- CYCLE {cycle + 1}/{max_cycles} ---")
@@ -262,46 +298,53 @@ Determine which parts of the task are already completed, and if an approach is n
             continue
         executed_actions = []
         for action in actions:
-            function_name = action["function_name"]
+            function_name = action.get("function_name")
             function = AVAILABLE_ACTIONS.get(function_name)
             if function is None:
-                raise ValueError(f"Unknown action: {function_name}")
-            params = resolve_action_coordinates(action, dimensions)
-            resolved_action = {"function_name": function_name, "params": params}
-            if function_name == "press_key":
-                key = params["key"]
-                if isinstance(key, str):
-                    lowered = key.lower()
-                    if lowered in KEY_MAP:
-                        params["key"] = KEY_MAP[lowered]
-                    elif key.isdigit():
-                        params["key"] = int(key)
-                    elif len(key) == 1:
-                        params["key"] = ord(key.upper())
-                    else:
-                        params["key"] = None
-                if params["key"] is None:
-                    raise ValueError(f"Unknown key: {key}")
-            if function_name == "press_keys":
-                raw_keys = params["keys"]
-                if any(isinstance(k, str) and k.lower() not in KEY_MAP and not k.isdigit() and len(k) > 1 for k in raw_keys):
-                    for item in raw_keys:
-                        if isinstance(item, str) and item.lower() not in KEY_MAP and not item.isdigit() and len(item) > 1:
-                            type_text(item)
+                print(f"Skipping unknown action: {function_name}")
+                executed_actions.append({"function_name": function_name, "error": f"Unknown action: {function_name}"})
+                continue
+            try:
+                params = resolve_action_coordinates(action, dimensions)
+                params = normalize_action_params(function_name, params)
+                resolved_action = {"function_name": function_name, "params": params}
+                if function_name == "press_key":
+                    key = params["key"]
+                    if isinstance(key, str):
+                        lowered = key.lower()
+                        if lowered in KEY_MAP:
+                            params["key"] = KEY_MAP[lowered]
+                        elif key.isdigit():
+                            params["key"] = int(key)
+                        elif len(key) == 1:
+                            params["key"] = ord(key.upper())
                         else:
-                            vk = KEY_MAP.get(item.lower(), int(item) if str(item).isdigit() else ord(item.upper())) if isinstance(item, str) else item
-                            press_key(vk)
+                            params["key"] = None
+                    if params["key"] is None:
+                        raise ValueError(f"Unknown key: {key}")
+                if function_name == "press_keys":
+                    raw_keys = params["keys"]
+                    if any(isinstance(k, str) and k.lower() not in KEY_MAP and not k.isdigit() and len(k) > 1 for k in raw_keys):
+                        for item in raw_keys:
+                            if isinstance(item, str) and item.lower() not in KEY_MAP and not item.isdigit() and len(item) > 1:
+                                type_text(item)
+                            else:
+                                vk = KEY_MAP.get(item.lower(), int(item) if str(item).isdigit() else ord(item.upper())) if isinstance(item, str) else item
+                                press_key(vk)
+                    else:
+                        keys = [
+                            KEY_MAP.get(k.lower(), int(k) if str(k).isdigit() else (ord(k.upper()) if len(k) == 1 else None)) if isinstance(k, str) else k
+                            for k in raw_keys
+                        ]
+                        if any(k is None for k in keys):
+                            raise ValueError(f"Unknown key in: {raw_keys}")
+                        function(*keys)
                 else:
-                    keys = [
-                        KEY_MAP.get(k.lower(), int(k) if str(k).isdigit() else (ord(k.upper()) if len(k) == 1 else None)) if isinstance(k, str) else k
-                        for k in raw_keys
-                    ]
-                    if any(k is None for k in keys):
-                        raise ValueError(f"Unknown key in: {raw_keys}")
-                    function(*keys)
-            else:
-                function(**params)
-            executed_actions.append(resolved_action)
+                    function(**params)
+                executed_actions.append(resolved_action)
+            except Exception as exc:
+                print(f"Action error ({function_name}): {exc}")
+                executed_actions.append({"function_name": function_name, "error": str(exc)})
             time.sleep(1)
         action_history.append({
             "cycle": cycle + 1,
