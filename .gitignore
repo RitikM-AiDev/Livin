@@ -31,8 +31,13 @@ pnpm-debug.log*
 
 # Generated runtime files (screenshots & local state)
 .livin_data/
-screenshot.png
+**/.livin_data/
+screenshots/
+**/screenshots/
+screenshot*.png
+**/screenshot*.png
 current_screen.png
+**/current_screen.png
 canvas.png
 drawing.png
 rendered_svg.png
@@ -40,6 +45,7 @@ elements.json
 extracted_ui.json
 groq_ui_elements.json
 chat_history.json
+**/chat_history.json
 
 # Scratch, logs & temp files
 *.log

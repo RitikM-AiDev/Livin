@@ -73,6 +73,8 @@ if IS_WINDOWS:
     user32.SetCursorPos.restype = wintypes.BOOL
     user32.GetSystemMetrics.argtypes = [ctypes.c_int]
     user32.GetSystemMetrics.restype = ctypes.c_int
+    user32.VkKeyScanW.argtypes = [wintypes.WCHAR]
+    user32.VkKeyScanW.restype = ctypes.c_short
     user32.OpenClipboard.argtypes = [wintypes.HWND]
     user32.OpenClipboard.restype = wintypes.BOOL
     user32.EmptyClipboard.argtypes = []
@@ -148,7 +150,7 @@ if IS_WINDOWS:
             finally:
                 user32.keybd_event(key, 0, 0x0002, 0)
 
-    def type_text(text: str, interval: float = 0.035):
+    def type_text(text: str, interval: float = 0.025):
         with mouse_lock:
             for char in text:
                 if char == "\n":
@@ -159,11 +161,30 @@ if IS_WINDOWS:
                     press_key(0x09, delay=0.02)
                     time.sleep(interval)
                     continue
+                if char == " ":
+                    press_key(0x20, delay=0.02)
+                    time.sleep(interval)
+                    continue
                 if char == "\r":
                     continue
                 code = ord(char)
                 if code > 0xFFFF:
                     raise ValueError("Characters outside the BMP are not supported")
+
+                vk_res = user32.VkKeyScanW(char)
+                vk = vk_res & 0xFF
+                shift_state = (vk_res >> 8) & 0xFF
+                if vk_res != -1 and shift_state in (0, 1):
+                    if shift_state == 1:
+                        user32.keybd_event(0x10, 0, 0, 0)
+                    user32.keybd_event(vk, 0, 0, 0)
+                    time.sleep(0.01)
+                    user32.keybd_event(vk, 0, 0x0002, 0)
+                    if shift_state == 1:
+                        user32.keybd_event(0x10, 0, 0x0002, 0)
+                    time.sleep(interval)
+                    continue
+
                 down = (INPUT * 1)(INPUT(type=1, ki=KEYBDINPUT(0, code, 0x0004, 0, 0)))
                 up = (INPUT * 1)(INPUT(type=1, ki=KEYBDINPUT(0, code, 0x0006, 0, 0)))
                 if user32.SendInput(1, down, ctypes.sizeof(INPUT)) != 1:
@@ -448,6 +469,15 @@ def left_click(x: int, y: int):
 
 def right_click(x: int, y: int):
     click(x, y, "right")
+
+
+def reveal_taskbar(wait_seconds: float = 0.4):
+    """Move the cursor completely to the bottom edge of the screen so an auto-hidden taskbar/dock appears."""
+    width, height = get_screen_size()
+    with mouse_lock:
+        move_cursor(width // 2, height - 1)
+    time.sleep(max(0.1, float(wait_seconds)))
+    return (width // 2, height - 1)
 
 
 def paste_text(text: str, replace: bool = False):

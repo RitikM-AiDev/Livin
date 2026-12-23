@@ -83,17 +83,15 @@ def get_client(provider: str):
     api_key = get_api_key(key)
     provider_type = cfg["type"]
     if provider_type == "gemini":
-        return genai.Client(api_key=api_key)
+        return genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=60000))
     if provider_type == "groq":
         from groq import Groq
-        return Groq(api_key=api_key)
+        return Groq(api_key=api_key, timeout=60.0)
     if provider_type == "hf":
-        return InferenceClient(token=api_key)
-    kwargs = {"api_key": api_key}
+        return InferenceClient(token=api_key, timeout=60.0)
+    kwargs = {"api_key": api_key, "timeout": 60.0}
     if cfg["base_url"]:
         kwargs["base_url"] = cfg["base_url"]
-    if key == "ollama":
-        kwargs["timeout"] = 60.0
     return OpenAI(**kwargs)
 
 

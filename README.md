@@ -249,3 +249,4 @@ long_press_key(key, dur)     write_file(path, content)   wait(seconds)
 **Made with ⚡ precision for Windows desktop automation.**
 
 </div>
+

@@ -77,15 +77,23 @@ export default function MessageBubble({ message }) {
           )}
         </div>
 
-        <div className="assistant-content">{message.content || "Working on it..."}</div>
-
-        {message.status === "completed" && lastEvidence && (
-          <div className="evidence-box">
-            <CheckCircle2 size={15} style={{ flexShrink: 0, marginTop: 1 }} />
-            <span>
-              <strong>Verified:</strong> {lastEvidence}
-            </span>
+        {message.status === "completed" ? (
+          <div className="final-answer-box">
+            <div className="final-answer-header">
+              <CheckCircle2 size={16} />
+              <span>Final Answer</span>
+            </div>
+            <div className="final-answer-text">
+              {message.content || lastEvidence || "Task completed and verified."}
+            </div>
+            {lastEvidence && lastEvidence !== message.content && (
+              <div className="final-answer-evidence">
+                <strong>Verified:</strong> {lastEvidence}
+              </div>
+            )}
           </div>
+        ) : (
+          <div className="assistant-content">{message.content || "Working on it..."}</div>
         )}
 
         {cycles.length > 0 && (
