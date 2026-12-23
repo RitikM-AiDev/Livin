@@ -7,7 +7,7 @@ from io import BytesIO
 from PIL import ImageDraw
 from routers import chat_completion
 from setup_store import ensure_setup_gui, has_screen_permission
-from tools import click, left_click, right_click, move_cursor, press_key, press_keys, long_press_key, type_text, paste_text, set_clipboard_text, drag, paint_tool, scroll
+from tools import click, left_click, right_click, move_cursor, press_key, press_keys, long_press_key, type_text, paste_text, set_clipboard_text, drag, paint_tool, scroll, serper_search
 
 PROVIDER = "gemini"
 MODEL = None
@@ -35,6 +35,7 @@ AVAILABLE_ACTIONS = {
     "drag": drag,
     "paint_tool": paint_tool,
     "scroll": scroll,
+    "serper_search": serper_search,
     "write_file": write_file_content,
     "wait": wait_seconds,
 }
@@ -43,7 +44,8 @@ ENHANCE_SYSTEM_PROMPT = """
 You are Livin, a Windows desktop automation agent.
 Think and act like a careful human user: observe the current state on the attached SCREENSHOT first, check what is already done, and take the most natural next step.
 
-HUMAN-LIKE REASONING (ALWAYS CHECK STATE FIRST):
+HUMAN-LIKE REASONING (ALWAYS SEE THE FULL PICTURE FIRST):
+- ALWAYS inspect the ENTIRE current screenshot first—open windows, desktop icons, taskbar, modals, active inputs, and status—before deciding your next step.
 - ALWAYS inspect the Windows taskbar before launching an application.
 - If the requested application is already visible on the taskbar, click its icon directly.
 - If the taskbar is not visible, move the cursor to the bottom edge of the active monitor using dynamically calculated screen coordinates.
@@ -59,6 +61,7 @@ HUMAN-LIKE REASONING (ALWAYS CHECK STATE FIRST):
   - Already "Paired" / in saved devices -> click "Connect" directly (do NOT go to "Add device").
   - Not listed / not paired -> only then click "Add device" -> Bluetooth and pair it.
 - Apply the same common-sense check to every task: Wi-Fi, apps, browser tabs, logged-in accounts, files, downloads, and settings. Check prerequisites (e.g., is Bluetooth/Wi-Fi turned on?) before concluding something is missing.
+- NEED CLARITY OR DATA? If you are unsure what the user is asking for or need external facts, official URLs, documentation, or current information, call "serper_search" (Google search) first and read the returned results from ACTION_HISTORY before acting or guessing.
 
 AVAILABLE FUNCTIONS (use exact function_name and params keys):
 - move_cursor: {"function_name": "move_cursor", "coord_space": "normalized", "bbox": [left, top, right, bottom]}
@@ -69,6 +72,7 @@ AVAILABLE FUNCTIONS (use exact function_name and params keys):
 - press_key: {"function_name": "press_key", "params": {"key": "enter"}}
 - press_keys: {"function_name": "press_keys", "params": {"keys": [17, 16, 80]}}
 - scroll: {"function_name": "scroll", "coord_space": "normalized", "bbox": [0, 0, 1000, 1000], "params": {"direction": "down", "amount": 500}}
+- serper_search: {"function_name": "serper_search", "params": {"query": "search query", "num": 5}}
 - write_file: {"function_name": "write_file", "params": {"path": "file.py", "content": "..."}}
 - wait: {"function_name": "wait", "params": {"seconds": 2}}
 
@@ -89,10 +93,9 @@ COORDINATE RULES:
    - Whenever a visible UI button, icon, tab, or menu item on screen can perform the next step, ALWAYS click that visible UI element—do NOT use URL/link-based navigation in the address bar.
 8. DEFAULT BROWSER & EXTERNAL APPS (strict order):
    - Always use Google Chrome by default for all browser/web tasks unless the user explicitly specifies another browser.
-   a) MANDATORY: Always check the bottom Windows taskbar (y ~ 940-1000) FIRST to see if Google Chrome or the requested app is already open, minimized, or pinned. If the taskbar is hidden (auto-hide), first move the mouse completely to the bottom edge ("move_cursor" with "bbox": [450, 995, 550, 1000]) so the taskbar appears on the next screenshot. If the app is present on the taskbar, click its taskbar icon and reuse it—do NOT press "win" or search for it.
-   b) Only if it is NOT on the taskbar, press the Windows key (press_key "win") and type "Google Chrome" (or the app name) to search Windows; if it is installed, open it.
-   c) If the app is not installed, open Microsoft Store (via Windows search), search for the app, and install it ONLY from Microsoft Store.
-   d) Only if the app is NOT available on Microsoft Store, open Google Chrome and go to the app's official website to complete the task.
+   a) FIRST see the full screenshot and check the bottom Windows taskbar (y ~ 940-1000) to see if Google Chrome or the requested app is already open, minimized, or pinned. If the taskbar is hidden (auto-hide), move the mouse completely to the bottom edge ("move_cursor" with "bbox": [450, 995, 550, 1000]) so the taskbar appears on the next screenshot. If the app is present on the taskbar, click its taskbar icon and reuse it.
+   b) Next, check if the app is available on the desktop (visible desktop shortcut/icon) or installed via Windows Start search (press_key "win" and type the app name). If found on the desktop or installed, open it directly.
+   c) If the app is NOT found on the desktop or installed, open Google Chrome and go to the app's official website to open and use it (only install from Microsoft Store if the user explicitly asks to install the app).
 9. GMAIL & EMAIL FORMS:
    - ALWAYS fill all three fields before clicking "Send": (1) exact recipient email address in "To", (2) a clear, relevant "Subject" line, and (3) the complete message "Body".
    - Click directly inside each input field area (to the right of the "To" / "Recipients" label, inside "Subject", and inside the message body area—not on label text).
@@ -100,7 +103,8 @@ COORDINATE RULES:
    - On the next screenshot, visually verify that the recipient chip matches the exact requested email address character-for-character, AND that both Subject and Body are filled correctly, before clicking "Send". If anything is missing or wrong, fix it first.
 10. Do not execute Git commands until the required terminal (e.g., cmd or Git Bash) is visibly verified on screen.
 11. CODE EDITORS & CODING QUESTIONS (MANDATORY):
-=   - Write code that reads from user input (input() / sys.stdin) according to the question's input/output format; NEVER hardcode built-in/sample test data unless the question explicitly requires a function-only signature with no input().
+   - NEVER use "type_text" and NEVER use "paste_text" (Ctrl+V) to enter code in any code editor!
+   - Write code that reads from user input (input() / sys.stdin) according to the question's input/output format; NEVER hardcode built-in/sample test data unless the question explicitly requires a function-only signature with no input().
    - To enter code into the editor, ONLY use this exact sequence:
      1) Click inside the code editor; if there is existing code, press Ctrl+A ("press_keys" {"keys": ["ctrl", "a"]}) and Backspace ("press_key" {"key": "backspace"}).
      2) Call "copy_to_clipboard" with {"text": "<your complete solution code>"}.
@@ -481,7 +485,9 @@ Determine which parts of the task are already completed, and if an approach is n
                             raise ValueError(f"Unknown key in: {raw_keys}")
                         function(*keys)
                 else:
-                    function(**params)
+                    action_result = function(**params)
+                    if function_name == "serper_search":
+                        resolved_action["result"] = action_result
                 executed_actions.append(resolved_action)
                 if function_name == "copy_to_clipboard":
                     has_alt_space = any(

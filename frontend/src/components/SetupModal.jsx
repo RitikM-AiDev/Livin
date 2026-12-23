@@ -5,18 +5,21 @@ export default function SetupModal({
   open,
   provider,
   needsKey,
+  needsSerperKey,
   needsPermission,
   onSaveKey,
   onSetPermission,
 }) {
   const [selectedProvider, setSelectedProvider] = useState(provider || "gemini");
   const [apiKey, setApiKey] = useState("");
+  const [serperKey, setSerperKey] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
   if (!open) return null;
 
   const showKeyStep = needsKey;
+  const showSerperStep = !needsKey && needsSerperKey;
 
   const handleSaveKey = async (e) => {
     e.preventDefault();
@@ -31,6 +34,24 @@ export default function SetupModal({
       setApiKey("");
     } catch (err) {
       setError(err.message || "Failed to save API key.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveSerperKey = async (e) => {
+    e.preventDefault();
+    if (!serperKey.trim()) {
+      setError("Serper.dev API key is mandatory.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      await onSaveKey("serper", serperKey.trim());
+      setSerperKey("");
+    } catch (err) {
+      setError(err.message || "Failed to save Serper.dev API key.");
     } finally {
       setSaving(false);
     }
@@ -113,6 +134,48 @@ export default function SetupModal({
               }}
             >
               {saving ? "Saving..." : "Save API Key & Continue"}
+            </button>
+          </form>
+        ) : showSerperStep ? (
+          <form onSubmit={handleSaveSerperKey} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <KeyRound size={20} style={{ color: "var(--accent-2)" }} />
+              <h2 style={{ fontSize: 18, fontWeight: 700 }}>Serper.dev API Key (Required)</h2>
+            </div>
+            <p style={{ fontSize: 13, color: "var(--text-secondary)", lineHeight: 1.5 }}>
+              Enter your Serper.dev API key for live web search. It is stored locally in{" "}
+              <code>.livin_data/config.json</code> and used by <code>serper_search()</code>.
+            </p>
+            <input
+              type="password"
+              placeholder="Paste your Serper.dev API key..."
+              value={serperKey}
+              onChange={(e) => setSerperKey(e.target.value)}
+              style={{
+                width: "100%",
+                padding: "10px 12px",
+                borderRadius: 10,
+                border: "1px solid var(--border-strong)",
+                background: "var(--bg-main)",
+                fontSize: 13.5,
+                outline: "none",
+              }}
+            />
+            {error && <div style={{ color: "var(--danger)", fontSize: 12.5 }}>{error}</div>}
+            <button
+              type="submit"
+              disabled={saving}
+              style={{
+                padding: "10px 14px",
+                borderRadius: 10,
+                border: "none",
+                background: "linear-gradient(135deg, var(--accent), var(--accent-2))",
+                color: "#fff",
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              {saving ? "Saving..." : "Save Serper Key & Continue"}
             </button>
           </form>
         ) : (

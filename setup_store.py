@@ -83,13 +83,15 @@ def save_screen_permission(granted: bool, method: str = "gui_dialog") -> dict:
 
 
 def ensure_setup_gui(provider: str) -> tuple[str | None, bool]:
-    """Prompt via native dialogs at startup for missing API key and screen permission."""
+    """Prompt via native dialogs at startup for missing LLM API key, mandatory Serper key, and screen permission."""
     key = provider.strip().lower()
     stored_key = None if key == "ollama" else get_stored_api_key(key)
+    serper_key = get_stored_api_key("serper")
     need_key = key != "ollama" and not stored_key
+    need_serper = not serper_key
     need_perm = not has_screen_permission()
 
-    if not need_key and not need_perm:
+    if not need_key and not need_serper and not need_perm:
         return stored_key, True
 
     import tkinter as tk
@@ -110,6 +112,17 @@ def ensure_setup_gui(provider: str) -> tuple[str | None, bool]:
                 raise ValueError(f"API key for '{key}' is required to start.")
             save_api_key(key, entered.strip())
             stored_key = entered.strip()
+
+        if need_serper:
+            entered_serper = simpledialog.askstring(
+                "Livin Setup — Serper.dev API Key (Required)",
+                "Enter your Serper.dev API key for web search:\n(Stored locally in .livin_data/config.json)",
+                show="*",
+                parent=root,
+            )
+            if not entered_serper or not entered_serper.strip():
+                raise ValueError("Serper.dev API key is mandatory to start.")
+            save_api_key("serper", entered_serper.strip())
 
         if need_perm:
             granted = messagebox.askyesno(

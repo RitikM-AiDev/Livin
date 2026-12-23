@@ -463,6 +463,43 @@ def paste_text(text: str, replace: bool = False):
         time.sleep(0.1)
 
 
+def serper_search(query: str, num: int = 5) -> dict:
+    """Search the web via Serper.dev using the API key stored in .livin_data/config.json."""
+    import json
+    import os
+    import urllib.request
+    from setup_store import get_stored_api_key
+
+    api_key = get_stored_api_key("serper") or os.getenv("SERPER_API_KEY")
+    if not api_key:
+        raise ValueError("Serper.dev API key not found in .livin_data/config.json or SERPER_API_KEY")
+
+    payload = json.dumps({"q": str(query), "num": max(1, min(10, int(num)))}).encode("utf-8")
+    req = urllib.request.Request(
+        "https://google.serper.dev/search",
+        data=payload,
+        headers={
+            "X-API-KEY": api_key,
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        raw = json.loads(resp.read().decode("utf-8"))
+
+    results = [
+        {
+            "title": item.get("title", ""),
+            "link": item.get("link", ""),
+            "snippet": item.get("snippet", ""),
+        }
+        for item in raw.get("organic", [])[: max(1, min(10, int(num)))]
+    ]
+    summary = {"query": query, "results": results}
+    print("Serper search results:", summary)
+    return summary
+
+
 def antigravity_small_automation():
     click(27, 27)
 

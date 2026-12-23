@@ -307,6 +307,7 @@ class LivinHandler(BaseHTTPRequestHandler):
                 "permissionFile": str(PERMISSION_FILE),
                 "screenPermission": get_screen_permission(),
                 "hasScreenPermission": has_screen_permission(),
+                "hasSerperKey": bool(get_stored_api_key("serper")),
                 "hasStoredApiKey": (
                     True if llm_.PROVIDER == "ollama" else bool(get_stored_api_key(llm_.PROVIDER))
                 ),

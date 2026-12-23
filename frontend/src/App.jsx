@@ -71,6 +71,7 @@ export default function App() {
   const [setupState, setSetupState] = useState({
     loaded: false,
     needsKey: false,
+    needsSerperKey: false,
     needsPermission: false,
   });
 
@@ -110,6 +111,7 @@ export default function App() {
       setSetupState({
         loaded: true,
         needsKey: !data.hasStoredApiKey,
+        needsSerperKey: !data.hasSerperKey,
         needsPermission: !data.hasScreenPermission,
       });
     } catch {
@@ -124,7 +126,7 @@ export default function App() {
       body: JSON.stringify({ provider: selectedProvider, apiKey }),
     });
     if (!res.ok) throw new Error("Failed to save API key");
-    setProvider(selectedProvider);
+    if (selectedProvider !== "serper") setProvider(selectedProvider);
     await loadProviders();
     await loadSetup();
   };
@@ -549,9 +551,13 @@ export default function App() {
       </div>
 
       <SetupModal
-        open={setupState.loaded && (setupState.needsKey || setupState.needsPermission)}
+        open={
+          setupState.loaded &&
+          (setupState.needsKey || setupState.needsSerperKey || setupState.needsPermission)
+        }
         provider={provider}
         needsKey={setupState.needsKey}
+        needsSerperKey={setupState.needsSerperKey}
         needsPermission={setupState.needsPermission}
         onSaveKey={handleSaveApiKey}
         onSetPermission={handleSetPermission}
