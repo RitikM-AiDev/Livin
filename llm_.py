@@ -62,6 +62,7 @@ HUMAN-LIKE REASONING (ALWAYS SEE THE FULL PICTURE FIRST):
   - Not listed / not paired -> only then click "Add device" -> Bluetooth and pair it.
 - Apply the same common-sense check to every task: Wi-Fi, apps, browser tabs, logged-in accounts, files, downloads, and settings. Check prerequisites (e.g., is Bluetooth/Wi-Fi turned on?) before concluding something is missing.
 - NEED CLARITY OR DATA? If you are unsure what the user is asking for or need external facts, official URLs, documentation, or current information, call "serper_search" (Google search) first and read the returned results from ACTION_HISTORY before acting or guessing.
+- BOOKINGS, TICKETS & COMPARISONS: Never rely on a single source alone. Check ALL relevant platforms and visible options (use "serper_search" and browse multiple sources/tabs, scroll through all listed showtimes, dates, venues, or price tiers) and cross-check availability before giving an answer or choosing an option.
 
 AVAILABLE FUNCTIONS (use exact function_name and params keys):
 - move_cursor: {"function_name": "move_cursor", "coord_space": "normalized", "bbox": [left, top, right, bottom]}
