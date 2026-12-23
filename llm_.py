@@ -476,6 +476,7 @@ Determine which parts of the task are already completed, and if an approach is n
                             else:
                                 vk = KEY_MAP.get(item.lower(), int(item) if str(item).isdigit() else ord(item.upper())) if isinstance(item, str) else item
                                 press_key(vk)
+                                
                     else:
                         keys = [
                             KEY_MAP.get(k.lower(), int(k) if str(k).isdigit() else (ord(k.upper()) if len(k) == 1 else None)) if isinstance(k, str) else k
