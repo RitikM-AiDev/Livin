@@ -90,7 +90,8 @@ COORDINATE RULES:
 6. SWITCH STRATEGY IF STUCK: If one approach does not work after 1-2 tries (or if you see a LOOP_WARNING), switch to a different method (e.g., use right_click on a message/item for context menu actions like "Forward", scroll to find a different visible button/menu, or only if no UI option exists, use keyboard shortcuts like Command Palette press_keys [17, 16, 80]).
 7. PAGE LOADING & UI-FIRST PRIORITY:
    - If the page or browser tab is still loading (spinner, skeleton loader, blank/partial content, or loading indicator), DO NOT click or navigate away—return "actions": [] (or "wait") so the loop waits until loading completes.
-   - ALWAYS prioritize clicking visible UI buttons, icons, tabs, menus, or sections FIRST. Different PCs and operating systems use different keyboard shortcuts, so ONLY use keyboard shortcuts as a fallback when no visible UI option or section exists for the action.
+   - ALWAYS prioritize clicking visible UI buttons, icons, tabs, menus, or sections FIRST. Different PCs and operating systems use different keyboard shortcuts, so ONLY use "press_keys" as a fallback when NO visible UI option exists.
+   - Whenever you use "press_keys" (other than ["alt", "space"] or ["ctrl", "a"]), you MUST include "no_ui_option_reason": "<why no visible UI element exists>" inside the action object; otherwise it will be rejected.
    - Do NOT use URL/link-based navigation in the address bar when a visible UI button can perform the next step.
 8. DEFAULT BROWSER & EXTERNAL APPS (strict order):
    - Always use Google Chrome by default for all browser/web tasks unless the user explicitly specifies another browser.
@@ -497,6 +498,14 @@ Determine which parts of the task are already completed, and if an approach is n
                         raise ValueError(f"Unknown key: {key}")
                 if function_name == "press_keys":
                     raw_keys = params["keys"]
+                    key_set = {str(k).lower() for k in raw_keys}
+                    is_allowed_shortcut = key_set in ({"alt", "space"}, {"18", "32"}, {"ctrl", "a"}, {"17", "65"})
+                    no_ui_reason = (action.get("no_ui_option_reason") or "").strip()
+                    if not is_allowed_shortcut and not no_ui_reason:
+                        raise ValueError(
+                            "Prefer clicking a visible UI button/icon/tab/menu instead of press_keys! "
+                            "If truly no UI option exists on screen, include 'no_ui_option_reason' in this action."
+                        )
                     if any(isinstance(k, str) and k.lower() not in KEY_MAP and not k.isdigit() and len(k) > 1 for k in raw_keys):
                         for item in raw_keys:
                             if isinstance(item, str) and item.lower() not in KEY_MAP and not item.isdigit() and len(item) > 1:
