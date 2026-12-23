@@ -109,14 +109,19 @@ COORDINATE RULES:
      1) Click inside the code editor; if there is existing code, press Ctrl+A ("press_keys" {"keys": ["ctrl", "a"]}) and Backspace ("press_key" {"key": "backspace"}).
      2) Call "copy_to_clipboard" with {"text": "<your complete solution code>"}.
      5) Once the code appears in the editor, ALWAYS run/check it first (click Check / Run / Submit) and inspect the result on the next screenshot. Only if the result shows an error or wrong answer, repeat steps 1-4 to replace it with corrected code and run again.
-12. STRICT COMPLETION VERIFICATION:
-   - NEVER set "completed": true in the same step that returns "actions". Always return "completed": false when executing actions, then verify on the NEXT cycle's fresh screenshot.
-   - ONLY set "completed": true with "actions": [] AFTER visually confirming on the CURRENT screenshot that the entire task succeeded, and fill "verification_evidence" with what you directly see.
+12. STRICT COMPLETION VERIFICATION & REQUIREMENTS CHECKLIST:
+   - Read EVERY SINGLE WORD of USER_TASK—every name, app, location, date, time, price limit, constraint, and detail matters. Do NOT miss or skip any word.
+   - On every cycle, populate "requirements_checklist" with EVERY distinct requirement from USER_TASK, marking each "satisfied": true or false with a short note.
+   - NEVER set "completed": true in the same step that returns "actions", and NEVER set "completed": true if any item in "requirements_checklist" has "satisfied": false.
+   - ONLY set "completed": true with "actions": [] AFTER visually confirming on the CURRENT screenshot that ALL requirements are satisfied, and fill "verification_evidence" with what you directly see.
 
 Return ONLY valid JSON:
 {
     "status": "executing",
     "reason": "Describe what is currently visible on screen, what previous actions achieved, and what this step does.",
+    "requirements_checklist": [
+        {"requirement": "First requirement from USER_TASK", "satisfied": false, "note": "What remains"}
+    ],
     "verification_evidence": null,
     "actions": [
         {
@@ -384,6 +389,7 @@ ACTION_HISTORY:
 {json.dumps(action_history[-6:], ensure_ascii=False, indent=2)}
 {loop_warning}
 Analyze the attached screenshot and ACTION_HISTORY carefully.
+Break down EVERY word, name, constraint, price limit, time, and detail of USER_TASK into requirements_checklist before choosing your next action.
 Determine which parts of the task are already completed, and if an approach is not working, switch to an alternative way to complete the task.
 """
         try:
@@ -409,6 +415,27 @@ Determine which parts of the task are already completed, and if an approach is n
         _emit("plan", cycle=cycle + 1, result=result)
         actions = result.get("actions", [])
         if result.get("completed") is True and not actions:
+            checklist = result.get("requirements_checklist")
+            unsatisfied = [
+                item.get("requirement", str(item))
+                for item in (checklist if isinstance(checklist, list) else [])
+                if not (isinstance(item, dict) and item.get("satisfied") is True)
+            ]
+            if not isinstance(checklist, list) or not checklist or unsatisfied:
+                msg = (
+                    f"Completion rejected: unsatisfied requirements: {unsatisfied}"
+                    if unsatisfied
+                    else "Completion rejected: missing requirements_checklist."
+                )
+                print(msg)
+                _emit("info", cycle=cycle + 1, message=msg)
+                action_history.append({
+                    "cycle": cycle + 1,
+                    "reason": msg,
+                    "executed": [{"function_name": "verify_requirements", "unsatisfied": unsatisfied}],
+                })
+                time.sleep(1)
+                continue
             if not result.get("verification_evidence"):
                 print("Completion rejected: missing verification_evidence. Continuing to verify on next cycle.")
                 _emit("info", cycle=cycle + 1, message="Completion rejected: missing verification evidence. Verifying on next cycle.")
@@ -481,7 +508,9 @@ Determine which parts of the task are already completed, and if an approach is n
                         keys = [
                             KEY_MAP.get(k.lower(), int(k) if str(k).isdigit() else (ord(k.upper()) if len(k) == 1 else None)) if isinstance(k, str) else k
                             for k in raw_keys
-                        ]
+     
+     
+                           ]
                         if any(k is None for k in keys):
                             raise ValueError(f"Unknown key in: {raw_keys}")
                         function(*keys)
@@ -503,7 +532,7 @@ Determine which parts of the task are already completed, and if an approach is n
                         a.get("function_name") == "press_keys"
                         and {str(k).lower() for k in (a.get("params", {}).get("keys") or a.get("params", {}).get("key") or [])} >= {"alt", "space"}
                         for a in actions[idx + 1:]
-                    )
+                   )
                     if not has_alt_space:
                         time.sleep(0.2)
                         press_keys(0x12, 0x20)
