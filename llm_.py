@@ -87,10 +87,11 @@ COORDINATE RULES:
 3. Describe ONLY UI elements you actually see in the screenshot—never invent modals or overlays.
 4. Check ACTION_HISTORY and the current SCREENSHOT before acting: if a previous click did not focus an input box or typed text did not appear, click the input box again at its visible location before typing.
 5. MODALS & OVERLAYS: Whenever a real modal or popup is visible, read ALL text and buttons inside it BEFORE closing it. Click goal-relevant buttons (like "View Latest Episode", "Watch Now", "Play", "Continue", "Accept") instead of closing with 'X'.
-6. SWITCH STRATEGY IF STUCK: If one approach does not work after 1-2 tries (or if you see a LOOP_WARNING), switch to a different method (e.g., use right_click on a message/item for context menu actions like "Forward", use Command Palette press_keys [17, 16, 80], keyboard shortcuts, search bar, or a different visible button).
-7. PAGE LOADING & UI BUTTONS:
+6. SWITCH STRATEGY IF STUCK: If one approach does not work after 1-2 tries (or if you see a LOOP_WARNING), switch to a different method (e.g., use right_click on a message/item for context menu actions like "Forward", scroll to find a different visible button/menu, or only if no UI option exists, use keyboard shortcuts like Command Palette press_keys [17, 16, 80]).
+7. PAGE LOADING & UI-FIRST PRIORITY:
    - If the page or browser tab is still loading (spinner, skeleton loader, blank/partial content, or loading indicator), DO NOT click or navigate away—return "actions": [] (or "wait") so the loop waits until loading completes.
-   - Whenever a visible UI button, icon, tab, or menu item on screen can perform the next step, ALWAYS click that visible UI element—do NOT use URL/link-based navigation in the address bar.
+   - ALWAYS prioritize clicking visible UI buttons, icons, tabs, menus, or sections FIRST. Different PCs and operating systems use different keyboard shortcuts, so ONLY use keyboard shortcuts as a fallback when no visible UI option or section exists for the action.
+   - Do NOT use URL/link-based navigation in the address bar when a visible UI button can perform the next step.
 8. DEFAULT BROWSER & EXTERNAL APPS (strict order):
    - Always use Google Chrome by default for all browser/web tasks unless the user explicitly specifies another browser.
    a) FIRST see the full screenshot and check the bottom Windows taskbar (y ~ 940-1000) to see if Google Chrome or the requested app is already open, minimized, or pinned. If the taskbar is hidden (auto-hide), move the mouse completely to the bottom edge ("move_cursor" with "bbox": [450, 995, 550, 1000]) so the taskbar appears on the next screenshot. If the app is present on the taskbar, click its taskbar icon and reuse it.
