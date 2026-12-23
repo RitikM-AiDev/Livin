@@ -30,6 +30,7 @@ yarn-error.log*
 pnpm-debug.log*
 
 # Generated runtime files (screenshots & local state)
+.livin_data/
 screenshot.png
 current_screen.png
 canvas.png

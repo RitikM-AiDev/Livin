@@ -11,6 +11,15 @@ from urllib.parse import urlparse
 
 import llm_
 import routers
+from setup_store import (
+    CONFIG_FILE,
+    PERMISSION_FILE,
+    get_screen_permission,
+    get_stored_api_key,
+    has_screen_permission,
+    save_api_key,
+    save_screen_permission,
+)
 
 BASE_DIR = Path(__file__).resolve().parent
 HISTORY_FILE = BASE_DIR / "chat_history.json"
@@ -76,6 +85,8 @@ def _provider_list() -> list[dict]:
     for key, cfg in routers.PROVIDERS.items():
         configured = False
         if key == "ollama":
+            configured = True
+        elif get_stored_api_key(key):
             configured = True
         else:
             for env_key in cfg.get("env_keys", ()):
@@ -288,6 +299,34 @@ class LivinHandler(BaseHTTPRequestHandler):
                 "providers": _provider_list(),
             })
 
+        if path == "/api/setup":
+            return self._send_json({
+                "defaultProvider": llm_.PROVIDER,
+                "providers": _provider_list(),
+                "configFile": str(CONFIG_FILE),
+                "permissionFile": str(PERMISSION_FILE),
+                "screenPermission": get_screen_permission(),
+                "hasScreenPermission": has_screen_permission(),
+                "hasStoredApiKey": (
+                    True if llm_.PROVIDER == "ollama" else bool(get_stored_api_key(llm_.PROVIDER))
+                ),
+            })
+
+        if path == "/api/setup/api-key":
+            body = self._read_json()
+            provider = (body.get("provider") or llm_.PROVIDER).strip().lower()
+            api_key = (body.get("apiKey") or "").strip()
+            if not api_key:
+                return self._send_json({"error": "API key is required"}, HTTPStatus.BAD_REQUEST)
+            save_api_key(provider, api_key)
+            return self._send_json({"ok": True, "provider": provider, "configFile": str(CONFIG_FILE)})
+
+        if path == "/api/setup/permission":
+            body = self._read_json()
+            granted = bool(body.get("granted", False))
+            record = save_screen_permission(granted, method="web_ui")
+            return self._send_json({"ok": True, "screenPermission": record})
+
         if path == "/api/conversations":
             conversations = _load_history()
             conversations.sort(key=lambda c: c.get("updatedAt", ""), reverse=True)
@@ -365,6 +404,21 @@ class LivinHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/")
+
+        if path == "/api/setup/api-key":
+            body = self._read_json()
+            provider = (body.get("provider") or llm_.PROVIDER).strip().lower()
+            api_key = (body.get("apiKey") or "").strip()
+            if not api_key:
+                return self._send_json({"error": "API key is required"}, HTTPStatus.BAD_REQUEST)
+            save_api_key(provider, api_key)
+            return self._send_json({"ok": True, "provider": provider, "configFile": str(CONFIG_FILE)})
+
+        if path == "/api/setup/permission":
+            body = self._read_json()
+            granted = bool(body.get("granted", False))
+            record = save_screen_permission(granted, method="web_ui")
+            return self._send_json({"ok": True, "screenPermission": record})
 
         if path == "/api/conversations":
             body = self._read_json()

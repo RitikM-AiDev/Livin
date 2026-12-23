@@ -5,6 +5,7 @@ from google import genai
 from google.genai import types
 from huggingface_hub import InferenceClient
 from openai import OpenAI
+from setup_store import get_stored_api_key
 
 load_dotenv(override=True)
 
@@ -67,12 +68,15 @@ def get_api_key(provider: str) -> str:
     key = normalize_provider(provider)
     if key == "ollama":
         return "ollama"
+    stored = get_stored_api_key(key)
+    if stored:
+        return stored
     env_keys = PROVIDERS[key]["env_keys"]
     for env_key in env_keys:
         value = os.getenv(env_key)
         if value:
             return value
-    raise ValueError(f"API key not found for '{key}'. Expected one of: {', '.join(env_keys)}")
+    raise ValueError(f"API key not found for '{key}' in .livin_data/config.json or environment ({', '.join(env_keys)})")
 def get_client(provider: str):
     key = normalize_provider(provider)
     cfg = PROVIDERS[key]

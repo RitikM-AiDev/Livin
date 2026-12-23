@@ -6,6 +6,7 @@ import pyautogui
 from io import BytesIO
 from PIL import ImageDraw
 from routers import chat_completion
+from setup_store import ensure_setup_gui, has_screen_permission
 from tools import click, left_click, right_click, move_cursor, press_key, press_keys, long_press_key, type_text, paste_text, set_clipboard_text, drag, paint_tool, scroll
 
 PROVIDER = "gemini"
@@ -324,6 +325,16 @@ def automation(
                 on_event({"type": event_type, **data})
             except Exception:
                 pass
+
+    if on_event is None:
+        _, granted = ensure_setup_gui(provider)
+        if not granted:
+            print("Screen reading permission denied. Stopping.")
+            return {"status": "failed", "message": "Screen reading permission denied.", "cycles": 0}
+    elif not has_screen_permission():
+        msg = "Screen reading permission not granted. Please grant permission in the setup dialog."
+        _emit("stopped", cycle=0, status="failed", message=msg)
+        return {"status": "failed", "message": msg, "cycles": 0}
 
     KEY_MAP = {
     "win": 0x5B,

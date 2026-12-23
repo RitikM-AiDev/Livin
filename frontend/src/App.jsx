@@ -13,6 +13,7 @@ import {
 import Sidebar from "./components/Sidebar.jsx";
 import MessageBubble from "./components/MessageBubble.jsx";
 import ScreenPreview from "./components/ScreenPreview.jsx";
+import SetupModal from "./components/SetupModal.jsx";
 
 const STARTERS = [
   {
@@ -67,6 +68,11 @@ export default function App() {
   const [input, setInput] = useState("");
   const [activeRunId, setActiveRunId] = useState(null);
   const [runningCycle, setRunningCycle] = useState(null);
+  const [setupState, setSetupState] = useState({
+    loaded: false,
+    needsKey: false,
+    needsPermission: false,
+  });
 
   const scrollRef = useRef(null);
   const textareaRef = useRef(null);
@@ -96,13 +102,50 @@ export default function App() {
     }
   }, []);
 
+  const loadSetup = useCallback(async () => {
+    try {
+      const res = await fetch("/api/setup");
+      if (!res.ok) return;
+      const data = await res.json();
+      setSetupState({
+        loaded: true,
+        needsKey: !data.hasStoredApiKey,
+        needsPermission: !data.hasScreenPermission,
+      });
+    } catch {
+      // handled by backendOnline
+    }
+  }, []);
+
+  const handleSaveApiKey = async (selectedProvider, apiKey) => {
+    const res = await fetch("/api/setup/api-key", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: selectedProvider, apiKey }),
+    });
+    if (!res.ok) throw new Error("Failed to save API key");
+    setProvider(selectedProvider);
+    await loadProviders();
+    await loadSetup();
+  };
+
+  const handleSetPermission = async (granted) => {
+    await fetch("/api/setup/permission", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ granted }),
+    });
+    await loadSetup();
+  };
+
   useEffect(() => {
     loadProviders();
     loadConversations();
+    loadSetup();
     return () => {
       if (sseRef.current) sseRef.current.close();
     };
-  }, [loadProviders, loadConversations]);
+  }, [loadProviders, loadConversations, loadSetup]);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -504,6 +547,15 @@ export default function App() {
           />
         </div>
       </div>
+
+      <SetupModal
+        open={setupState.loaded && (setupState.needsKey || setupState.needsPermission)}
+        provider={provider}
+        needsKey={setupState.needsKey}
+        needsPermission={setupState.needsPermission}
+        onSaveKey={handleSaveApiKey}
+        onSetPermission={handleSetPermission}
+      />
     </div>
   );
 }
