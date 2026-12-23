@@ -1,9 +1,12 @@
 
 from time import time
-import ctypes
-from pywinauto import Desktop
+import sys
 
 def extract_ui() -> list[dict]:
+    if sys.platform != "win32":
+        raise NotImplementedError("extract_ui() uses Windows UI Automation (pywinauto) and is only supported on Windows.")
+    import ctypes
+    from pywinauto import Desktop
     user32 = ctypes.windll.user32
     hwnd = user32.GetForegroundWindow()
     if not hwnd:

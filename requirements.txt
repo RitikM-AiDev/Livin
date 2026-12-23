@@ -11,5 +11,6 @@ python-dotenv==1.2.4
 numpy==2.4.6
 pillow==13.0.0
 PyAutoGUI==0.9.54
-pywinauto==0.6.9
-pywin32==312
+pywinauto==0.6.9; sys_platform == "win32"
+pywin32==312; sys_platform == "win32"
+pyperclip==1.11.0; sys_platform != "win32"
