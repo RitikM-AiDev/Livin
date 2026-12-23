@@ -1,12 +1,14 @@
-
+import ast
+import re
 import time
 import json
 import pyautogui
 from io import BytesIO
+from PIL import ImageDraw
 from routers import chat_completion
-from tools import click, left_click, right_click, move_cursor, press_key, press_keys, long_press_key, type_text, drag, scroll
+from tools import click, left_click, right_click, move_cursor, press_key, press_keys, long_press_key, type_text, paste_text, set_clipboard_text, drag, paint_tool, scroll
 
-PROVIDER = "ollama"
+PROVIDER = "gemini"
 MODEL = None
 def write_file_content(path: str, content: str):
     with open(path, "w", encoding="utf-8") as f:
@@ -27,7 +29,10 @@ AVAILABLE_ACTIONS = {
     "press_keys": press_keys,
     "long_press_key": long_press_key,
     "type_text": type_text,
+    "paste_text": paste_text,
+    "copy_to_clipboard": set_clipboard_text,
     "drag": drag,
+    "paint_tool": paint_tool,
     "scroll": scroll,
     "write_file": write_file_content,
     "wait": wait_seconds,
@@ -35,16 +40,39 @@ AVAILABLE_ACTIONS = {
 
 ENHANCE_SYSTEM_PROMPT = """
 You are Livin, a Windows desktop automation agent.
-Look carefully at the attached SCREENSHOT and execute the requested task step by step.
+Think and act like a careful human user: observe the current state on the attached SCREENSHOT first, check what is already done, and take the most natural next step.
+
+HUMAN-LIKE REASONING (ALWAYS CHECK STATE FIRST):
+- ALWAYS inspect the Windows taskbar before launching an application.
+- If the requested application is already visible on the taskbar, click its icon directly.
+- If the taskbar is not visible, move the cursor to the bottom edge of the active monitor using dynamically calculated screen coordinates.
+- Wait briefly and capture a fresh screenshot.
+- Identify the taskbar and application icon from the new screenshot.
+- If the application is open, minimized, or pinned, click its icon.
+- If multiple windows appear, select the requested window.
+- Do not launch a new application instance unnecessarily.
+- Never assume a fixed screen resolution or taskbar position.
+- If the taskbar cannot be located, use the application-opening fallback.- Before starting any setup/add/create flow, inspect what ALREADY exists or is already connected/open/paired/configured.
+- Example (Bluetooth): Open Bluetooth settings (or Quick Settings) and first check if the target device is already listed:
+  - Already "Connected" -> verify and finish.
+  - Already "Paired" / in saved devices -> click "Connect" directly (do NOT go to "Add device").
+  - Not listed / not paired -> only then click "Add device" -> Bluetooth and pair it.
+- Apply the same common-sense check to every task: Wi-Fi, apps, browser tabs, logged-in accounts, files, downloads, and settings. Check prerequisites (e.g., is Bluetooth/Wi-Fi turned on?) before concluding something is missing.
 
 AVAILABLE FUNCTIONS (use exact function_name and params keys):
+- move_cursor: {"function_name": "move_cursor", "coord_space": "normalized", "bbox": [left, top, right, bottom]}
 - click: {"function_name": "click", "coord_space": "normalized", "bbox": [left, top, right, bottom], "params": {"button": "left"}}
-- type_text: {"function_name": "type_text", "params": {"text": "text to type"}}
+- type_text: {"function_name": "type_text", "params": {"text": "short single-line text only (NEVER for code)"}}
+- paste_text: {"function_name": "paste_text", "params": {"text": "multi-line code or long text", "replace": true}}
+- copy_to_clipboard: {"function_name": "copy_to_clipboard", "params": {"text": "multi-line code to copy without pressing Ctrl+V"}}
 - press_key: {"function_name": "press_key", "params": {"key": "enter"}}
 - press_keys: {"function_name": "press_keys", "params": {"keys": [17, 16, 80]}}
 - scroll: {"function_name": "scroll", "coord_space": "normalized", "bbox": [0, 0, 1000, 1000], "params": {"direction": "down", "amount": 500}}
 - write_file: {"function_name": "write_file", "params": {"path": "file.py", "content": "..."}}
 - wait: {"function_name": "wait", "params": {"seconds": 2}}
+
+- paint_tool: {"function_name": "paint_tool", "coord_space": "normalized", "params": {"points": [[x1, y1], [x2, y2], ...]}}
+  (Performs a quick first tap, then presses and holds on the second tap while dragging through all points to draw any shape/line/stroke in Paint.)
 
 COORDINATE RULES:
 1. Visually locate the target UI element on the attached SCREENSHOT using normalized 0-1000 coordinates (0,0 = top-left, 1000,1000 = bottom-right) and return "bbox": [left, top, right, bottom] with "coord_space": "normalized".
@@ -54,9 +82,29 @@ COORDINATE RULES:
 3. Describe ONLY UI elements you actually see in the screenshot—never invent modals or overlays.
 4. Check ACTION_HISTORY and the current SCREENSHOT before acting: if a previous click did not focus an input box or typed text did not appear, click the input box again at its visible location before typing.
 5. MODALS & OVERLAYS: Whenever a real modal or popup is visible, read ALL text and buttons inside it BEFORE closing it. Click goal-relevant buttons (like "View Latest Episode", "Watch Now", "Play", "Continue", "Accept") instead of closing with 'X'.
-6. SWITCH STRATEGY IF STUCK: If one approach does not work after 1-2 tries (or if you see a LOOP_WARNING), switch to a different method (e.g., use Command Palette press_keys [17, 16, 80], keyboard shortcuts, search bar, or a different visible button).
-7. Do not execute Git commands until the required terminal (e.g., cmd or Git Bash) is visibly verified on screen.
-8. STRICT COMPLETION VERIFICATION:
+6. SWITCH STRATEGY IF STUCK: If one approach does not work after 1-2 tries (or if you see a LOOP_WARNING), switch to a different method (e.g., use right_click on a message/item for context menu actions like "Forward", use Command Palette press_keys [17, 16, 80], keyboard shortcuts, search bar, or a different visible button).
+7. PAGE LOADING & UI BUTTONS:
+   - If the page or browser tab is still loading (spinner, skeleton loader, blank/partial content, or loading indicator), DO NOT click or navigate away—return "actions": [] (or "wait") so the loop waits until loading completes.
+   - Whenever a visible UI button, icon, tab, or menu item on screen can perform the next step, ALWAYS click that visible UI element—do NOT use URL/link-based navigation in the address bar.
+8. DEFAULT BROWSER & EXTERNAL APPS (strict order):
+   - Always use Google Chrome by default for all browser/web tasks unless the user explicitly specifies another browser.
+   a) MANDATORY: Always check the bottom Windows taskbar (y ~ 940-1000) FIRST to see if Google Chrome or the requested app is already open, minimized, or pinned. If the taskbar is hidden (auto-hide), first move the mouse completely to the bottom edge ("move_cursor" with "bbox": [450, 995, 550, 1000]) so the taskbar appears on the next screenshot. If the app is present on the taskbar, click its taskbar icon and reuse it—do NOT press "win" or search for it.
+   b) Only if it is NOT on the taskbar, press the Windows key (press_key "win") and type "Google Chrome" (or the app name) to search Windows; if it is installed, open it.
+   c) If the app is not installed, open Microsoft Store (via Windows search), search for the app, and install it ONLY from Microsoft Store.
+   d) Only if the app is NOT available on Microsoft Store, open Google Chrome and go to the app's official website to complete the task.
+9. GMAIL & EMAIL FORMS:
+   - ALWAYS fill all three fields before clicking "Send": (1) exact recipient email address in "To", (2) a clear, relevant "Subject" line, and (3) the complete message "Body".
+   - Click directly inside each input field area (to the right of the "To" / "Recipients" label, inside "Subject", and inside the message body area—not on label text).
+   - For exact email addresses (especially with dots or "@"), prefer "paste_text" (with "replace": false for an empty "To" field, or "replace": true if fixing a mistyped address) so no characters are dropped, then press "enter" so Gmail turns the address into a recipient chip.
+   - On the next screenshot, visually verify that the recipient chip matches the exact requested email address character-for-character, AND that both Subject and Body are filled correctly, before clicking "Send". If anything is missing or wrong, fix it first.
+10. Do not execute Git commands until the required terminal (e.g., cmd or Git Bash) is visibly verified on screen.
+11. CODE EDITORS & CODING QUESTIONS (MANDATORY):
+=   - Write code that reads from user input (input() / sys.stdin) according to the question's input/output format; NEVER hardcode built-in/sample test data unless the question explicitly requires a function-only signature with no input().
+   - To enter code into the editor, ONLY use this exact sequence:
+     1) Click inside the code editor; if there is existing code, press Ctrl+A ("press_keys" {"keys": ["ctrl", "a"]}) and Backspace ("press_key" {"key": "backspace"}).
+     2) Call "copy_to_clipboard" with {"text": "<your complete solution code>"}.
+     5) Once the code appears in the editor, ALWAYS run/check it first (click Check / Run / Submit) and inspect the result on the next screenshot. Only if the result shows an error or wrong answer, repeat steps 1-4 to replace it with corrected code and run again.
+12. STRICT COMPLETION VERIFICATION:
    - NEVER set "completed": true in the same step that returns "actions". Always return "completed": false when executing actions, then verify on the NEXT cycle's fresh screenshot.
    - ONLY set "completed": true with "actions": [] AFTER visually confirming on the CURRENT screenshot that the entire task succeeded, and fill "verification_evidence" with what you directly see.
 
@@ -80,6 +128,24 @@ Return ONLY valid JSON:
 }
 """
 
+def _draw_normalized_grid(image):
+    """Overlay a subtle 0-1000 coordinate ruler grid onto a copy of the screenshot for accurate VLM localization."""
+    gridded = image.convert("RGBA")
+    overlay = gridded.copy()
+    draw = ImageDraw.Draw(overlay)
+    w, h = gridded.size
+    for step in range(100, 1000, 100):
+        x = round((step / 1000.0) * w)
+        y = round((step / 1000.0) * h)
+        draw.line([(x, 0), (x, h)], fill=(0, 255, 255, 70), width=1)
+        draw.line([(0, y), (w, y)], fill=(0, 255, 255, 70), width=1)
+        draw.rectangle([x + 2, 2, x + 28, 15], fill=(0, 0, 0, 170))
+        draw.text((x + 4, 3), str(step), fill=(0, 255, 255, 230))
+        draw.rectangle([2, y + 2, 28, y + 15], fill=(0, 0, 0, 170))
+        draw.text((4, y + 3), str(step), fill=(0, 255, 255, 230))
+    return overlay.convert("RGB")
+
+
 def capture_screen(max_width: int = 1280):
     screenshot = pyautogui.screenshot()
     screen_width, screen_height = pyautogui.size()
@@ -89,11 +155,11 @@ def capture_screen(max_width: int = 1280):
             (max_width, max(1, round(screenshot.height * scale)))
         )
     screenshot_width, screenshot_height = screenshot.size
+    screenshot.save("screenshot.png", format="PNG")
+    gridded = _draw_normalized_grid(screenshot)
     buffer = BytesIO()
-    screenshot.save(buffer, format="PNG")
+    gridded.save(buffer, format="PNG")
     image_bytes = buffer.getvalue()
-    with open("screenshot.png", "wb") as f:
-        f.write(image_bytes)
     dimensions = {
         "screenshot_width": screenshot_width,
         "screenshot_height": screenshot_height,
@@ -113,7 +179,7 @@ def is_repeated_action(action, previous_action):
 def resolve_action_coordinates(action: dict, dimensions: dict, crop_offset=(0, 0)) -> dict:
     """Convert screenshot/normalized/bbox coordinates into clamped integer Windows desktop coordinates."""
     function_name = action.get("function_name")
-    if function_name not in ("click", "left_click", "right_click", "move_cursor", "drag", "scroll"):
+    if function_name not in ("click", "left_click", "right_click", "move_cursor", "drag", "paint_tool", "scroll"):
         return dict(action.get("params", {}))
 
     params = dict(action.get("params", {}))
@@ -140,7 +206,7 @@ def resolve_action_coordinates(action: dict, dimensions: dict, crop_offset=(0, 0
         return dx, dy
 
     bbox = action.get("bbox") or params.pop("bbox", None)
-    if isinstance(bbox, (list, tuple)) and len(bbox) == 4:
+    if isinstance(bbox, (list, tuple)) and len(bbox) == 4 and function_name != "paint_tool":
         left, top, right, bottom = bbox
         center_x = (left + right) / 2
         center_y = (top + bottom) / 2
@@ -154,9 +220,11 @@ def resolve_action_coordinates(action: dict, dimensions: dict, crop_offset=(0, 0
             print(f"Resolved ({params['x']}, {params['y']}) ({coord_space}) -> scale=({scale_x:.4f}, {scale_y:.4f}) -> desktop=({dx}, {dy})")
         params["x"] = dx
         params["y"] = dy
-    elif function_name == "drag" and all(k in params for k in ("start_x", "start_y", "end_x", "end_y")):
+    if function_name in ("drag", "paint_tool") and all(k in params for k in ("start_x", "start_y", "end_x", "end_y")):
         params["start_x"], params["start_y"] = _to_desktop(params["start_x"], params["start_y"])
         params["end_x"], params["end_y"] = _to_desktop(params["end_x"], params["end_y"])
+    if function_name == "paint_tool" and isinstance(params.get("points"), list):
+        params["points"] = [list(_to_desktop(p[0], p[1])) for p in params["points"] if isinstance(p, (list, tuple)) and len(p) >= 2]
 
     return params
 
@@ -179,16 +247,16 @@ def normalize_action_params(function_name: str, params: dict) -> dict:
         p.pop("keys", None)
     elif function_name in ("left_click", "right_click", "move_cursor"):
         p = {k: p[k] for k in ("x", "y") if k in p}
-    elif function_name == "type_text":
+    elif function_name in ("type_text", "paste_text", "copy_to_clipboard"):
         if "text" not in p:
-            for alt in ("content", "command", "value"):
+            for alt in ("content", "code", "command", "value"):
                 if alt in p:
                     p["text"] = p.pop(alt)
                     break
     return p
 
 
-def _actions_similar(a1: list[dict], a2: list[dict], tol: int = 25) -> bool:
+def _actions_similar(a1: list[dict], a2: list[dict], tol: int = 60) -> bool:
     if len(a1) != len(a2) or not a1:
         return False
     for x, y in zip(a1, a2):
@@ -204,16 +272,41 @@ def _actions_similar(a1: list[dict], a2: list[dict], tol: int = 25) -> bool:
 
 
 def detect_loop_warning(action_history: list[dict]) -> str:
-    if len(action_history) >= 2 and _actions_similar(action_history[-1].get("executed", []), action_history[-2].get("executed", [])):
-        return "LOOP_WARNING: Your last two cycles repeated the same action without completing the step. Do NOT repeat it—try a different button or alternative method!"
-    if len(action_history) >= 4:
-        e1 = action_history[-4].get("executed", [])
-        e2 = action_history[-3].get("executed", [])
-        e3 = action_history[-2].get("executed", [])
-        e4 = action_history[-1].get("executed", [])
-        if _actions_similar(e1, e3) and _actions_similar(e2, e4):
-            return "LOOP_WARNING: You are stuck in an A->B->A->B loop! Stop alternating between those two clicks and choose a completely different action (e.g., click an action button inside the modal like 'View Latest Episode' / 'Watch', scroll, or use keyboard/search)."
+    if len(action_history) < 2:
+        return ""
+    latest = action_history[-1].get("executed", [])
+    recent = [h.get("executed", []) for h in action_history[-4:-1]]
+    if any(_actions_similar(latest, prev) for prev in recent):
+        return (
+            "LOOP_WARNING: You are repeating an action from a recent cycle without completing the step! "
+            "Do NOT click the same spot again. Switch to a different method (e.g., right_click a message/item for a context menu like Forward, use keyboard shortcuts, scroll, or click a different button)."
+        )
     return ""
+
+
+def parse_llm_json(raw) -> dict:
+    """Parse JSON from an LLM response, tolerating trailing commas or Python-style dict literals."""
+    if isinstance(raw, dict):
+        return raw
+    text = raw.strip()
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        text = text[start:end + 1]
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        cleaned = re.sub(r",\s*([}\]])", r"\1", text)
+        try:
+            return json.loads(cleaned)
+        except json.JSONDecodeError:
+            py_like = re.sub(r"\btrue\b", "True", cleaned)
+            py_like = re.sub(r"\bfalse\b", "False", py_like)
+            py_like = re.sub(r"\bnull\b", "None", py_like)
+            parsed = ast.literal_eval(py_like)
+            if isinstance(parsed, dict):
+                return parsed
+            raise
 
 
 def automation(
@@ -221,7 +314,17 @@ def automation(
     model: str | None = MODEL,
     output_path: str = "elements.json",
     max_cycles: int = 100,
+    task: str | None = None,
+    on_event=None,
+    stop_event=None,
 ):
+    def _emit(event_type: str, **data):
+        if on_event is not None:
+            try:
+                on_event({"type": event_type, **data})
+            except Exception:
+                pass
+
     KEY_MAP = {
     "win": 0x5B,
     "lwin": 0x5B,
@@ -243,12 +346,17 @@ def automation(
 }
     previous_action = None
     action_history = []
-    task = """
-    open new cmd and git add,commit with a meaning full message by seeing the all modified files and   push current all code to github 
-     """
+    if task is None:
+        task = """solve the ques in front of u"""
     for cycle in range(max_cycles):
+        if stop_event is not None and stop_event.is_set():
+            print("Automation stopped by user.")
+            _emit("stopped", cycle=cycle, message="Stopped by user.")
+            return {"status": "stopped", "message": "Stopped by user.", "cycles": cycle}
         print(f"\n--- CYCLE {cycle + 1}/{max_cycles} ---")
-        image_bytes, dimensions = capture_screen()
+        _emit("cycle_start", cycle=cycle + 1, max_cycles=max_cycles)
+        image_bytes, dimensions = capture_screen(max_width=1280 if provider == "ollama" else None)
+        _emit("screenshot", cycle=cycle + 1, dimensions=dimensions)
         loop_warning = detect_loop_warning(action_history)
         prompt = f"""
 USER_TASK:
@@ -263,32 +371,44 @@ ACTION_HISTORY:
 Analyze the attached screenshot and ACTION_HISTORY carefully.
 Determine which parts of the task are already completed, and if an approach is not working, switch to an alternative way to complete the task.
 """
-        response = chat_completion(
-            provider=provider,
-            prompt=prompt,
-            model=model,
-            mime_type="image/png",
-            image_bytes=image_bytes,
-            temperature=0.1,
-            max_tokens=4096,
-            json_mode=True,
-            system_prompt=ENHANCE_SYSTEM_PROMPT,
-        )
-        result = json.loads(response) if isinstance(response, str) else response
+        try:
+            response = chat_completion(
+                provider=provider,
+                prompt=prompt,
+                model=model,
+                mime_type="image/png",
+                image_bytes=image_bytes,
+                temperature=0.1,
+                max_tokens=4096,
+                json_mode=True,
+                system_prompt=ENHANCE_SYSTEM_PROMPT,
+            )
+            result = parse_llm_json(response)
+        except Exception as exc:
+            snippet = repr(response[:200]) if "response" in locals() and isinstance(response, str) else ""
+            print(f"Model response error on cycle {cycle + 1}: {exc} {snippet}. Retrying...")
+            _emit("error", cycle=cycle + 1, message=f"Model response error: {exc}")
+            time.sleep(2)
+            continue
         print(json.dumps(result, indent=4))
+        _emit("plan", cycle=cycle + 1, result=result)
         actions = result.get("actions", [])
         if result.get("completed") is True and not actions:
             if not result.get("verification_evidence"):
                 print("Completion rejected: missing verification_evidence. Continuing to verify on next cycle.")
+                _emit("info", cycle=cycle + 1, message="Completion rejected: missing verification evidence. Verifying on next cycle.")
                 time.sleep(1)
                 continue
             print("Task completed and verified:", result.get("verification_evidence"))
-            break
+            _emit("completed", cycle=cycle + 1, message=result.get("verification_evidence"), reason=result.get("reason"))
+            return {"status": "completed", "message": result.get("verification_evidence"), "cycles": cycle + 1}
         if result.get("status") == "failed" or result.get("requires_user_input"):
             print("Stopped:", result.get("reason"), result.get("user_question"))
-            break
+            _emit("stopped", cycle=cycle + 1, message=result.get("reason"), user_question=result.get("user_question"), status=result.get("status"))
+            return {"status": result.get("status", "stopped"), "message": result.get("reason"), "user_question": result.get("user_question"), "cycles": cycle + 1}
         if not actions:
             print("Screen loading / no actions yet. Waiting 2s and re-checking on next cycle...")
+            _emit("waiting", cycle=cycle + 1, message=result.get("reason") or "Waiting for screen to finish loading...")
             time.sleep(2)
             action_history.append({
                 "cycle": cycle + 1,
@@ -297,7 +417,11 @@ Determine which parts of the task are already completed, and if an approach is n
             })
             continue
         executed_actions = []
-        for action in actions:
+        for idx, action in enumerate(actions):
+            if stop_event is not None and stop_event.is_set():
+                print("Automation stopped by user.")
+                _emit("stopped", cycle=cycle + 1, message="Stopped by user.")
+                return {"status": "stopped", "message": "Stopped by user.", "cycles": cycle + 1}
             function_name = action.get("function_name")
             function = AVAILABLE_ACTIONS.get(function_name)
             if function is None:
@@ -308,6 +432,12 @@ Determine which parts of the task are already completed, and if an approach is n
                 params = resolve_action_coordinates(action, dimensions)
                 params = normalize_action_params(function_name, params)
                 resolved_action = {"function_name": function_name, "params": params}
+                if function_name == "type_text":
+                    txt = params.get("text", "")
+                    if "\n" in txt or any(tok in txt for tok in ("def ", "import ", "sys.stdin", "input()", "print(")):
+                        raise ValueError("Typing code with type_text is forbidden! Use copy_to_clipboard + Alt+Space + click Paste.")
+                if function_name == "paste_text" and ("110.172.151.102" in task or "110.172.151.102" in (result.get("reason") or "")):
+                    raise ValueError("Ctrl+V (paste_text) is blocked on 110.172.151.102! Use copy_to_clipboard + press_keys ['alt', 'space'] + click Paste.")
                 if function_name == "press_key":
                     key = params["key"]
                     if isinstance(key, str):
@@ -342,9 +472,23 @@ Determine which parts of the task are already completed, and if an approach is n
                 else:
                     function(**params)
                 executed_actions.append(resolved_action)
+                if function_name == "copy_to_clipboard":
+                    has_alt_space = any(
+                        a.get("function_name") == "press_keys"
+                        and {str(k).lower() for k in (a.get("params", {}).get("keys") or a.get("params", {}).get("key") or [])} >= {"alt", "space"}
+                        for a in actions[idx + 1:]
+                    )
+                    if not has_alt_space:
+                        time.sleep(0.2)
+                        press_keys(0x12, 0x20)
+                        print("Auto-pressed Alt+Space after copy_to_clipboard.")
+                        executed_actions.append({"function_name": "press_keys", "params": {"keys": [0x12, 0x20]}})
             except Exception as exc:
                 print(f"Action error ({function_name}): {exc}")
                 executed_actions.append({"function_name": function_name, "error": str(exc)})
+                _emit("action_error", cycle=cycle + 1, function_name=function_name, error=str(exc))
+            else:
+                _emit("action", cycle=cycle + 1, action=executed_actions[-1])
             time.sleep(1)
         action_history.append({
             "cycle": cycle + 1,
@@ -353,6 +497,8 @@ Determine which parts of the task are already completed, and if an approach is n
         })
     else:
         print(f"Maximum {max_cycles} cycles reached.")
+        _emit("stopped", cycle=max_cycles, message=f"Maximum {max_cycles} cycles reached.")
+        return {"status": "max_cycles", "message": f"Maximum {max_cycles} cycles reached.", "cycles": max_cycles}
 
 
 if __name__ == "__main__":

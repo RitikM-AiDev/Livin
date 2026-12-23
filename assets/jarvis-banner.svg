@@ -1,0 +1,149 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#05070e" />
+      <stop offset="50%" stop-color="#0c1222" />
+      <stop offset="100%" stop-color="#060913" />
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#06b6d4" />
+      <stop offset="50%" stop-color="#6366f1" />
+      <stop offset="100%" stop-color="#a855f7" />
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#06b6d4" stop-opacity="0.35" />
+      <stop offset="55%" stop-color="#6366f1" stop-opacity="0.12" />
+      <stop offset="100%" stop-color="#06b6d4" stop-opacity="0" />
+    </radialGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#38bdf8" stroke-opacity="0.06" stroke-width="1" />
+    </pattern>
+    <filter id="blur">
+      <feGaussianBlur stdDeviation="4" result="coloredBlur" />
+      <feMerge>
+        <feMergeNode in="coloredBlur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <style>
+    .spin-slow {
+      transform-origin: 200px 160px;
+      animation: spin 18s linear infinite;
+    }
+    .spin-rev {
+      transform-origin: 200px 160px;
+      animation: spinRev 11s linear infinite;
+    }
+    .pulse {
+      transform-origin: 200px 160px;
+      animation: pulse 2.6s ease-in-out infinite;
+    }
+    .scan {
+      animation: scan 4.5s ease-in-out infinite;
+    }
+    .bar {
+      transform-origin: bottom;
+      animation: eq 1.4s ease-in-out infinite;
+    }
+    .b1 { animation-delay: 0s; }
+    .b2 { animation-delay: 0.2s; }
+    .b3 { animation-delay: 0.4s; }
+    .b4 { animation-delay: 0.15s; }
+    .b5 { animation-delay: 0.35s; }
+    .b6 { animation-delay: 0.55s; }
+    .b7 { animation-delay: 0.25s; }
+    .b8 { animation-delay: 0.45s; }
+    .fade-in {
+      animation: fadeUp 1.2s ease-out both;
+    }
+    .blink {
+      animation: blink 1.1s step-end infinite;
+    }
+    @keyframes spin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    @keyframes spinRev {
+      from { transform: rotate(360deg); }
+      to { transform: rotate(0deg); }
+    }
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); opacity: 0.9; }
+      50% { transform: scale(1.09); opacity: 1; }
+    }
+    @keyframes scan {
+      0% { transform: translateY(-130px); opacity: 0; }
+      20% { opacity: 0.65; }
+      80% { opacity: 0.65; }
+      100% { transform: translateY(150px); opacity: 0; }
+    }
+    @keyframes eq {
+      0%, 100% { transform: scaleY(0.3); opacity: 0.55; }
+      50% { transform: scaleY(1); opacity: 1; }
+    }
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes blink {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0; }
+    }
+  </style>
+
+  <!-- Background & HUD grid -->
+  <rect width="1200" height="320" rx="20" fill="url(#bg)" />
+  <rect width="1200" height="320" rx="20" fill="url(#grid)" />
+  <rect x="2" y="2" width="1196" height="316" rx="18" fill="none" stroke="url(#accent)" stroke-opacity="0.35" stroke-width="1.5" />
+
+  <!-- Ambient glow behind reactor -->
+  <circle cx="200" cy="160" r="145" fill="url(#glow)" />
+
+  <!-- Arc Reactor Core -->
+  <g filter="url(#blur)">
+    <circle class="spin-slow" cx="200" cy="160" r="96" fill="none" stroke="#06b6d4" stroke-opacity="0.55" stroke-width="2" stroke-dasharray="18 10 4 10" />
+    <circle class="spin-rev" cx="200" cy="160" r="76" fill="none" stroke="#6366f1" stroke-opacity="0.8" stroke-width="3" stroke-dasharray="36 14" />
+    <circle class="spin-slow" cx="200" cy="160" r="56" fill="none" stroke="#a855f7" stroke-opacity="0.6" stroke-width="1.5" stroke-dasharray="8 8" />
+    <circle class="pulse" cx="200" cy="160" r="34" fill="#06b6d4" fill-opacity="0.22" stroke="#67e8f9" stroke-width="2.5" />
+    <circle class="pulse" cx="200" cy="160" r="15" fill="#e0f2fe" />
+  </g>
+
+  <!-- Corner HUD ticks -->
+  <path d="M 28 52 L 28 28 L 52 28" fill="none" stroke="#06b6d4" stroke-width="2" stroke-opacity="0.7" />
+  <path d="M 1148 28 L 1172 28 L 1172 52" fill="none" stroke="#06b6d4" stroke-width="2" stroke-opacity="0.7" />
+  <path d="M 28 268 L 28 292 L 52 292" fill="none" stroke="#6366f1" stroke-width="2" stroke-opacity="0.7" />
+  <path d="M 1148 292 L 1172 292 L 1172 268" fill="none" stroke="#6366f1" stroke-width="2" stroke-opacity="0.7" />
+
+  <!-- Subtle scan line -->
+  <rect class="scan" x="340" y="150" width="800" height="2" fill="url(#accent)" />
+
+  <!-- Title & Tagline -->
+  <g class="fade-in">
+    <text x="355" y="112" fill="#67e8f9" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="14" font-weight="600" letter-spacing="5">
+      ● SYSTEM ONLINE · AUTONOMOUS DESKTOP AI
+    </text>
+    <text x="355" y="182" fill="url(#accent)" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="76" font-weight="800" letter-spacing="6">
+      JARVIS
+    </text>
+    <text x="355" y="222" fill="#cbd5e1" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="20" font-weight="400">
+      Vision-guided Windows automation agent with human-like reasoning
+    </text>
+    <text x="355" y="256" fill="#94a3b8" font-family="Consolas, JetBrains Mono, monospace" font-size="14">
+      &gt; see screen · reason like a human · act safely · verify visually<tspan class="blink" fill="#06b6d4">_</tspan>
+    </text>
+  </g>
+
+  <!-- Live equalizer bars (right HUD) -->
+  <g transform="translate(1035, 195)">
+    <rect class="bar b1" x="0" y="-44" width="6" height="44" rx="3" fill="#06b6d4" />
+    <rect class="bar b2" x="12" y="-58" width="6" height="58" rx="3" fill="#38bdf8" />
+    <rect class="bar b3" x="24" y="-36" width="6" height="36" rx="3" fill="#6366f1" />
+    <rect class="bar b4" x="36" y="-66" width="6" height="66" rx="3" fill="#818cf8" />
+    <rect class="bar b5" x="48" y="-48" width="6" height="48" rx="3" fill="#a855f7" />
+    <rect class="bar b6" x="60" y="-60" width="6" height="60" rx="3" fill="#6366f1" />
+    <rect class="bar b7" x="72" y="-34" width="6" height="34" rx="3" fill="#38bdf8" />
+    <rect class="bar b8" x="84" y="-50" width="6" height="50" rx="3" fill="#06b6d4" />
+  </g>
+</svg>

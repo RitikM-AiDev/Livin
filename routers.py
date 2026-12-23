@@ -30,7 +30,7 @@ PROVIDERS = {
         "type": "gemini",
         "env_keys": ("GEMINI_API_KEY", "gemini_api_key", "GOOGLE_API_KEY"),
         "base_url": None,
-        "default_model": "gemini-3.1-flash-lite",
+        "default_model": "gemini-3.1-flash-lite"
     },
     "hf": {
         "type": "hf",
@@ -88,6 +88,8 @@ def get_client(provider: str):
     kwargs = {"api_key": api_key}
     if cfg["base_url"]:
         kwargs["base_url"] = cfg["base_url"]
+    if key == "ollama":
+        kwargs["timeout"] = 60.0
     return OpenAI(**kwargs)
 
 
@@ -96,6 +98,15 @@ def _strip_code_fences(text: str) -> str:
     if text.startswith("```"):
         text = text.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
     return text
+
+
+def _extract_json_object(text: str) -> str:
+    cleaned = _strip_code_fences(text)
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        return cleaned[start:end + 1]
+    return cleaned
 
 
 
@@ -124,11 +135,22 @@ def chat_completion(provider, prompt, model=None, image_bytes=None, mime_type="i
             content.append({"type": "image_url", "image_url": {"url": f"data:{mime_type};base64,{encoded}"}})
         messages = ([{"role": "system", "content": system_prompt}] if system_prompt else []) + [{"role": "user", "content": content}]
         kwargs = {"model": model, "messages": messages, "temperature": temperature, "max_tokens": max_tokens}
-        if json_mode and key in ("openai", "groq","ollama"):
+        if key == "ollama":
+            kwargs["extra_body"] = {"think": False}
+        if json_mode and key in ("openai", "groq", "ollama"):
             kwargs["response_format"] = {"type": "json_object"}
         response = client.chat_completion(**kwargs) if cfg["type"] == "hf" else client.chat.completions.create(**kwargs)
-        raw = response.choices[0].message.content or ""
+        msg = response.choices[0].message
+        raw = msg.content or getattr(msg, "reasoning", None) or getattr(msg, "reasoning_content", None) or ""
+        if not raw.strip() and key == "ollama":
+            kwargs.pop("response_format", None)
+            kwargs["temperature"] = max(0.3, temperature)
+            response = client.chat.completions.create(**kwargs)
+            msg = response.choices[0].message
+            raw = msg.content or getattr(msg, "reasoning", None) or getattr(msg, "reasoning_content", None) or ""
     raw = _strip_code_fences(raw)
+    if json_mode and "{" in raw and "}" in raw:
+        raw = raw[raw.find("{"):raw.rfind("}") + 1]
     if not raw:
         raise ValueError(f"{model} returned an empty response")
     return raw
