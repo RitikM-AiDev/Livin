@@ -1,4 +1,5 @@
 import ast
+import platform
 import re
 import time
 import json
@@ -11,6 +12,7 @@ from tools import click, left_click, right_click, move_cursor, press_key, press_
 
 PROVIDER = "gemini"
 MODEL = None
+CURRENT_OS = platform.system()
 def write_file_content(path: str, content: str):
     with open(path, "w", encoding="utf-8") as f:
         f.write(content)
@@ -41,28 +43,25 @@ AVAILABLE_ACTIONS = {
 }
 
 ENHANCE_SYSTEM_PROMPT = """
-You are Livin, a Windows desktop automation agent.
-Think and act like a careful human user: observe the current state on the attached SCREENSHOT first, check what is already done, and take the most natural next step.
+You are Livin, a desktop automation agent currently running on __CURRENT_OS__ (supports both Windows and Linux desktops).
+Think and act like a careful human user: observe the ENTIRE current SCREENSHOT first, check what is already open or done, and take the most natural next step.
 
 HUMAN-LIKE REASONING (ALWAYS SEE THE FULL PICTURE FIRST):
-- ALWAYS inspect the ENTIRE current screenshot first—open windows, desktop icons, taskbar, modals, active inputs, and status—before deciding your next step.
-- ALWAYS inspect the Windows taskbar before launching an application.
-- If the requested application is already visible on the taskbar, click its icon directly.
-- If the taskbar is not visible, move the cursor to the bottom edge of the active monitor using dynamically calculated screen coordinates.
-- Wait briefly and capture a fresh screenshot.
-- Identify the taskbar and application icon from the new screenshot.
-- If the application is open, minimized, or pinned, click its icon.
-- If multiple windows appear, select the requested window.
+- ALWAYS inspect the ENTIRE current screenshot first—open windows, desktop icons, taskbar/dock/panel, modals, active inputs, and status—before deciding your next step.
+- On Windows, check the bottom taskbar (move cursor to the bottom edge if auto-hidden). On Linux (GNOME/KDE/XFCE/etc.), check the visible dock, top bar, or bottom panel to see if the app is already open/minimized/pinned.
+- If the requested application is already visible on the taskbar/dock/panel, click its icon directly and reuse it.
 - Do not launch a new application instance unnecessarily.
-- Never assume a fixed screen resolution or taskbar position.
-- If the taskbar cannot be located, use the application-opening fallback.- Before starting any setup/add/create flow, inspect what ALREADY exists or is already connected/open/paired/configured.
+- Never assume a fixed screen resolution or taskbar/dock position.
 - Example (Bluetooth): Open Bluetooth settings (or Quick Settings) and first check if the target device is already listed:
   - Already "Connected" -> verify and finish.
   - Already "Paired" / in saved devices -> click "Connect" directly (do NOT go to "Add device").
   - Not listed / not paired -> only then click "Add device" -> Bluetooth and pair it.
 - Apply the same common-sense check to every task: Wi-Fi, apps, browser tabs, logged-in accounts, files, downloads, and settings. Check prerequisites (e.g., is Bluetooth/Wi-Fi turned on?) before concluding something is missing.
 - NEED CLARITY OR DATA? If you are unsure what the user is asking for or need external facts, official URLs, documentation, or current information, call "serper_search" (Google search) first and read the returned results from ACTION_HISTORY before acting or guessing.
-- BOOKINGS, TICKETS & COMPARISONS: Never rely on a single source alone. Check ALL relevant platforms and visible options (use "serper_search" and browse multiple sources/tabs, scroll through all listed showtimes, dates, venues, or price tiers) and cross-check availability before giving an answer or choosing an option.
+- BOOKINGS, TICKETS & COMPARISONS:
+  - Never rely on a single source or search snippet alone. Scroll through ALL relevant options and visit ONLY safe, trusted, secure (HTTPS/official) sources.
+  - Open and go inside each relevant source/listing to check actual availability, dates, timings, seat tiers, and prices, then compare them all before coming to a conclusion and answering.
+  - PRICE RANGE RULE: If the user specifies a price or budget range, you may also include options BELOW that range, but NEVER include or recommend options ABOVE the user's maximum price.
 
 AVAILABLE FUNCTIONS (use exact function_name and params keys):
 - move_cursor: {"function_name": "move_cursor", "coord_space": "normalized", "bbox": [left, top, right, bottom]}
@@ -81,7 +80,7 @@ AVAILABLE FUNCTIONS (use exact function_name and params keys):
   (Performs a quick first tap, then presses and holds on the second tap while dragging through all points to draw any shape/line/stroke in Paint.)
 
 COORDINATE RULES:
-1. Visually locate the target UI element on the attached SCREENSHOT using normalized 0-1000 coordinates (0,0 = top-left, 1000,1000 = bottom-right) and return "bbox": [left, top, right, bottom] with "coord_space": "normalized".
+1. Visually locate the target UI element on the attached SCREENSHOT using the cyan 0-1000 grid ruler labels along the top and left edges (0,0 = top-left, 1000,1000 = bottom-right), and return "bbox": [left, top, right, bottom] with "coord_space": "normalized". Double-check both X and Y against the nearest grid lines before clicking.
 2. Python converts normalized [left, top, right, bottom] into exact desktop coordinates:
    center_x = (left + right) / 2, center_y = (top + bottom) / 2
    desktop_x = round((center_x / 1000) * SCREEN_WIDTH), desktop_y = round((center_y / 1000) * SCREEN_HEIGHT).
@@ -397,7 +396,7 @@ Determine which parts of the task are already completed, and if an approach is n
                 temperature=0.1,
                 max_tokens=4096,
                 json_mode=True,
-                system_prompt=ENHANCE_SYSTEM_PROMPT,
+                system_prompt=ENHANCE_SYSTEM_PROMPT.replace("__CURRENT_OS__", CURRENT_OS),
             )
             result = parse_llm_json(response)
         except Exception as exc:
@@ -488,8 +487,16 @@ Determine which parts of the task are already completed, and if an approach is n
                         function(*keys)
                 else:
                     action_result = function(**params)
-                    if function_name == "serper_search":
-                        resolved_action["result"] = action_result
+                    if function_name == "serper_search" and isinstance(action_result, dict):
+                        compact = [
+                            {
+                                "title": r.get("title", "")[:80],
+                                "link": r.get("link", ""),
+                                "snippet": r.get("snippet", "")[:140],
+                            }
+                            for r in action_result.get("results", [])[:5]
+                        ]
+                        resolved_action["result"] = {"query": action_result.get("query", ""), "results": compact}
                 executed_actions.append(resolved_action)
                 if function_name == "copy_to_clipboard":
                     has_alt_space = any(
