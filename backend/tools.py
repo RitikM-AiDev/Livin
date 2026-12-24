@@ -97,6 +97,26 @@ if IS_WINDOWS:
     def get_screen_size():
         return user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
 
+    def get_foreground_window_rect():
+        """Return (x, y, w, h) of the active foreground window clamped to screen bounds, or None."""
+        try:
+            hwnd = user32.GetForegroundWindow()
+            if not hwnd:
+                return None
+            rect = wintypes.RECT()
+            if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                return None
+            sw, sh = get_screen_size()
+            x1 = max(0, min(sw, rect.left))
+            y1 = max(0, min(sh, rect.top))
+            x2 = max(0, min(sw, rect.right))
+            y2 = max(0, min(sh, rect.bottom))
+            if x2 <= x1 or y2 <= y1:
+                return None
+            return (int(x1), int(y1), int(x2 - x1), int(y2 - y1))
+        except Exception:
+            return None
+
     def click(x: int, y: int, button: str = "left", delay: float = 0.2):
         if button not in ("left", "right"):
             raise ValueError("Button must be left or right")

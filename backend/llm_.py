@@ -1,9 +1,13 @@
+
 import ast
 import json
 import platform
 import re
+import sys
+import threading
 import time
 from io import BytesIO
+
 from pathlib import Path
 
 import numpy as np
@@ -188,11 +192,20 @@ HUMAN-LIKE REASONING:
 - ALWAYS inspect the ENTIRE current screenshot first—open windows, desktop icons, modals, active inputs, and status—before deciding your next step.
 - Do not launch a new application instance unnecessarily if it is already open on screen.
 - Never assume a fixed screen resolution.
-- Example (Bluetooth): Open Bluetooth settings (or Quick Settings) and first check if the target device is already listed:
-  - Already "Connected" -> verify and finish.
-  - Already "Paired" / in saved devices -> click "Connect" directly (do NOT go to "Add device").
-  - Not listed / not paired -> only then click "Add device" -> Bluetooth and pair it.
-- Apply the same common-sense check to every task: Wi-Fi, apps, browser tabs, logged-in accounts, files, downloads, and settings. Check prerequisites (e.g., is Bluetooth/Wi-Fi turned on?) before concluding something is missing.
+- Example (Bluetooth & Wi-Fi — CHECK TOGGLE, CHECK SAVED/PAIRED FIRST, EXACT NAME MATCH):
+  1) **Check the toggle switch FIRST (NEVER turn OFF what is already ON!):**
+     - On Windows 11 Settings / Quick Settings, a toggle switch that has its **circle/knob on the RIGHT**, a **filled accent color (blue/purple)**, or says **"On"** is ALREADY ON. If the user asked to turn it ON or connect a device, **DO NOT click that toggle!** Leave it ON and move to the next step.
+     - Only click the toggle ONCE if the knob is on the **LEFT**, **unfilled/gray**, or says **"Off"**. After clicking it, wait 1-2 seconds and verify on the next screenshot that it is now ON before doing anything else.
+  2) **ALWAYS check already-paired / saved / connected devices FIRST (do NOT jump to "Add device"):**
+     - **Bluetooth:** FIRST inspect the **already-paired / saved Devices list** in Bluetooth & devices (scroll down through ALL paired devices so you don't miss one below the fold!).
+       - Target device already says **"Connected"** -> verify and finish.
+       - Target device is already **"Paired"** / listed -> click that exact device's **"Connect"** button directly (do NOT click "Add device"!).
+       - ONLY after scrolling and confirming the exact target device is NOT in the paired/saved list, click **"Add device" -> Bluetooth** to pair it.
+     - **Wi-Fi:** FIRST inspect the **available / known / connected networks** list in Wi-Fi settings (scroll to check all visible networks) before clicking "Add a new network" or "Manage known networks".
+  3) **EXACT DEVICE-NAME MATCHING (NEVER CLICK A DIFFERENT DEVICE):**
+     - Match the target device name **character-by-character** (brand, model, number, letter — e.g. `"Redmi Buds 5C"` must NEVER match `"Gowtham's Buds"`, `"Redmi Buds 4"`, or any other earbuds/headphones).
+     - Before clicking a device row or "Connect", verify in your `"reason"` the EXACT printed name on screen matches the exact device name in `USER_TASK`. If the requested device is not visible yet, scroll or wait—NEVER click a different person's or model's device!
+- Apply the same common-sense check to every task: apps, browser tabs, logged-in accounts, files, downloads, and settings. Check prerequisites (e.g., is Bluetooth/Wi-Fi turned on?) before concluding something is missing.
 - NEED CLARITY, SUGGESTIONS OR DATA? If the user asks you to suggest something, leaves details unspecified, or you need external facts, official URLs, documentation, or current information, you can either call "serper_search" (Google search) and read the returned results from ACTION_HISTORY, OR open ChatGPT (chatgpt.com in Google Chrome) to clarify your query and get strong ideas/options before acting or guessing.
 - BOOKINGS, TICKETS & COMPARISONS:
   - Visit ONLY safe, trusted, secure (HTTPS/official) sources.
@@ -266,7 +279,15 @@ COORDINATE RULES:
      5) Once the code appears in the editor, ALWAYS run/check it first (click Check / Run / Submit) and inspect the result on the next screenshot. Only if the result shows an error or wrong answer, repeat steps 1-4 to replace it with corrected code and run again.
 13. TOGGLES, SCREEN RECORDING & SMALL WINDOW SAFETY:
    - ALWAYS check the status of the previous step on the fresh screenshot BEFORE taking the next action. Never repeat a step that already succeeded!
-   - FOR ANY ON/OFF TOGGLE (Bluetooth, Wi-Fi, Mute, Screen Record, etc.): carefully check its current state (color, switch position, label, timer, or indicator) BEFORE clicking. If it is already ON/enabled (e.g., Bluetooth is already ON), do NOT click it again—move straight to the next step (e.g., connect to the device or play the song). If you just clicked a toggle, WAIT 1-2s and verify the new screenshot before touching it again so you never toggle it ON and OFF repeatedly!
+   - FOR ANY ON/OFF TOGGLE (Bluetooth, Wi-Fi, Airplane Mode, Mute, Screen Record, etc.):
+     - Read its CURRENT visual state BEFORE clicking:
+       - **ALREADY ON:** knob/circle on the **RIGHT**, filled accent color (blue/colored), label says **"On"**, or active icon highlight. If the user wants it ON (or wants to connect a device), **NEVER click the toggle**—leave it ON and move straight to the device/network list!
+       - **CURRENTLY OFF:** knob/circle on the **LEFT**, gray/outline, label says **"Off"**. Click it ONCE, wait 1-2s, and verify on the next screenshot that it changed to ON before touching anything else.
+     - NEVER click a toggle repeatedly or toggle it ON and OFF!
+   - **PAIRED/SAVED FIRST & EXACT DEVICE NAME (Bluetooth & Wi-Fi):**
+     - For Bluetooth, ALWAYS check (and scroll through ALL of) the already-paired/saved devices list BEFORE ever clicking **"Add device"**.
+     - For Wi-Fi, ALWAYS check already-connected / known / listed networks BEFORE adding a new network.
+     - Match the requested device/network name **character-by-character** before clicking. For example, if asked to connect `"Redmi Buds 5C"`, NEVER click `"Gowtham's Buds"` or any other similar-looking device.
    - SMALL / SHORTER OR MINIMIZED WINDOWS (MANDATORY): If the target app or browser window is small, short, restored, or minimized, NEVER work inside the small/minimized window! FIRST restore it (if minimized) and maximize/expand it immediately (click its Maximize button or call "maximize_active_window") so all UI controls are clearly visible, THEN perform the task on the next screenshot. Only if a window truly cannot be expanded (fixed-size popup, dialog, Quick Settings), inspect it carefully and aim directly at the exact option.
    - BLOCKED / MISSED CLICKS: If clicking one side/edge of a button or option is blocked or causes minimal screen change, do NOT repeat the exact same pixel—try clicking a nearby area slightly offset inside the same control (e.g., center or opposite side) or scroll/switch strategy.
    - SCREENSHOT & RECORDING REGION VERIFICATION: For screenshot or screen-recording selections, use "drag" (which clicks first at start_x, start_y and immediately drags to end_x, end_y). Before saving any screenshot or finishing a recording, visually verify on the preview/fresh screenshot that the ENTIRE requested part is fully covered with nothing cut off—NEVER save without verifying! If anything is cut off, re-drag with a small margin around the full requested region and verify again.
@@ -317,16 +338,21 @@ Return ONLY valid JSON:
 """
 
 def _draw_normalized_grid(image, last_click_norm: tuple[int, int] | None = None):
-    """Overlay a subtle 0-1000 coordinate ruler grid (and optional red last-click crosshair) for accurate VLM localization."""
+    """Overlay a fine 0-1000 coordinate ruler grid (50-unit minor, 100-unit major) and optional red last-click crosshair."""
     gridded = image.convert("RGBA")
     overlay = gridded.copy()
     draw = ImageDraw.Draw(overlay)
     w, h = gridded.size
+    for step in range(50, 1000, 100):
+        x = round((step / 1000.0) * w)
+        y = round((step / 1000.0) * h)
+        draw.line([(x, 0), (x, h)], fill=(0, 255, 255, 32), width=1)
+        draw.line([(0, y), (w, y)], fill=(0, 255, 255, 32), width=1)
     for step in range(100, 1000, 100):
         x = round((step / 1000.0) * w)
         y = round((step / 1000.0) * h)
-        draw.line([(x, 0), (x, h)], fill=(0, 255, 255, 70), width=1)
-        draw.line([(0, y), (w, y)], fill=(0, 255, 255, 70), width=1)
+        draw.line([(x, 0), (x, h)], fill=(0, 255, 255, 78), width=1)
+        draw.line([(0, y), (w, y)], fill=(0, 255, 255, 78), width=1)
         draw.rectangle([x + 2, 2, x + 28, 15], fill=(0, 0, 0, 170))
         draw.text((x + 4, 3), str(step), fill=(0, 255, 255, 230))
         draw.rectangle([2, y + 2, 28, y + 15], fill=(0, 0, 0, 170))
@@ -345,6 +371,79 @@ def _draw_normalized_grid(image, last_click_norm: tuple[int, int] | None = None)
         draw.rectangle([lx - 2, ly - 1, lx + 68, ly + 12], fill=(0, 0, 0, 200))
         draw.text((lx, ly), label, fill=(255, 100, 100, 255))
     return overlay.convert("RGB")
+
+
+def _get_small_window_ui_elements(dimensions: dict, max_elements: int = 45, timeout: float = 1.5) -> tuple[bool, list[dict]]:
+    """When the foreground window is small/non-maximized on Windows, return exact normalized UIA element bboxes (with hard timeout)."""
+    if sys.platform != "win32":
+        return False, []
+    try:
+        from tools import get_foreground_window_rect
+        rect = get_foreground_window_rect()
+        if not rect:
+            return False, []
+        _, _, win_w, win_h = rect
+        sw = max(1, dimensions["screen_width"])
+        sh = max(1, dimensions["screen_height"])
+        if win_w >= sw * 0.80 and win_h >= sh * 0.80:
+            return False, []
+    except Exception:
+        return False, []
+
+    outcome = {"elements": []}
+
+    def _collect():
+        try:
+            import ctypes
+            from pywinauto import Desktop
+            hwnd = ctypes.windll.user32.GetForegroundWindow()
+            if not hwnd:
+                return
+            deadline = time.monotonic() + max(0.3, timeout - 0.2)
+            window = Desktop(backend="uia").window(handle=hwnd)
+            elements = []
+            allowed_types = {
+                "Button", "CheckBox", "RadioButton", "ComboBox", "Edit",
+                "Hyperlink", "ListItem", "MenuItem", "TabItem", "TreeItem",
+                "ToggleSwitch", "Slider", "SplitButton",
+            }
+            for el in window.descendants():
+                if len(elements) >= max_elements or time.monotonic() >= deadline:
+                    break
+                try:
+                    if not el.is_visible():
+                        continue
+                    ctype = el.element_info.control_type or ""
+                    if ctype not in allowed_types:
+                        continue
+                    name = (el.window_text() or "").strip()
+                    if not name:
+                        continue
+                    r = el.rectangle()
+                    if r.width() <= 0 or r.height() <= 0:
+                        continue
+                    if r.right <= 0 or r.bottom <= 0 or r.left >= sw or r.top >= sh:
+                        continue
+                    elements.append({
+                        "name": name[:60],
+                        "type": ctype,
+                        "bbox": [
+                            max(0, min(1000, round((r.left / sw) * 1000))),
+                            max(0, min(1000, round((r.top / sh) * 1000))),
+                            max(0, min(1000, round((r.right / sw) * 1000))),
+                            max(0, min(1000, round((r.bottom / sh) * 1000))),
+                        ],
+                    })
+                except Exception:
+                    continue
+            outcome["elements"] = elements
+        except Exception:
+            pass
+
+    worker = threading.Thread(target=_collect, daemon=True)
+    worker.start()
+    worker.join(timeout=timeout)
+    return True, outcome["elements"]
 
 
 def _screen_fingerprint(image: Image.Image) -> np.ndarray:
@@ -621,8 +720,10 @@ def detect_repeated_action(signature, history, threshold=3):
         if item.get("signature") == signature:
             count += 1
     return count >= threshold - 1
-def get_execution_memory(history):
+def get_execution_memory(history, completed_steps=None, last_checklist=None):
     return {
+        "completed_steps_so_far": (completed_steps or [])[-30:],
+        "last_checklist": last_checklist or [],
         "recent_actions": history[-10:],
         "failed_actions": [
             item for item in history
@@ -729,6 +830,8 @@ def _automation_loop(
         task = "Solve the question in front of you."
     action_history = []
     last_plan = []
+    last_checklist = []
+    completed_steps = []
     prev_fingerprint = None
     last_click_norm = None
     pending_text_verify = None
@@ -786,13 +889,62 @@ def _automation_loop(
         if pending_text_verify is not None:
             text_verify_note = (
                 f"CRITICAL VISUAL VERIFICATION: Last cycle attempted to enter text starting with {pending_text_verify!r}. "
-                "Look DIRECTLY at the target text box/post/message field in the current screenshot. "
-                "Do NOT assume the text was entered! If the field is still empty or missing the text, "
+                "Look DIRECTLY at the target text box/post/message field AND its surrounding UI (sent messages, toast, feed, list) in the current screenshot. "
+                "If the text was ALREADY sent/submitted/saved (e.g., it appears in the chat history, Sent list, or 'Posted' toast, leaving the input box empty again), "
+                "DO NOT re-type or re-send it—mark that step satisfied! "
+                "Only if the text is clearly NOT visible in the box AND was NOT already sent/submitted, "
                 "click directly inside the field again (adjusting using the red crosshair if needed) and re-paste/re-type. "
                 "NEVER click Post/Send/Submit/Save until you directly see the text inside the box!"
             )
             pending_text_verify = None
-        memory = get_execution_memory(action_history)
+        toggle_device_note = ""
+        task_lower = task.lower()
+        if any(
+            kw in task_lower
+            for kw in (
+                "bluetooth",
+                "wi-fi",
+                "wifi",
+                "connect",
+                "pair",
+                "buds",
+                "earbud",
+                "headphone",
+                "toggle",
+                "turn on",
+                "switch on",
+            )
+        ):
+            toggle_device_note = (
+                "CRITICAL TOGGLE & DEVICE CHECK:\n"
+                "- TOGGLE STATE: If the switch knob is on the RIGHT / colored / says 'On', it is ALREADY ON—DO NOT click it! "
+                "Only click ONCE if the knob is on the LEFT / gray / says 'Off', then wait and verify.\n"
+                "- PAIRED / KNOWN FIRST: Inspect and scroll ALL already-paired Bluetooth devices (or known/connected Wi-Fi networks) "
+                "FIRST. Do NOT click 'Add device' until you have verified the exact device is absent from the paired list.\n"
+                "- EXACT NAME MATCH: Match every word/model number character-by-character before clicking Connect. "
+                "NEVER click a different device (e.g. 'Gowtham's Buds' is NOT 'Redmi Buds 5C')."
+            )
+        is_small_window, small_ui_elements = _get_small_window_ui_elements(dimensions)
+        small_window_note = ""
+        if is_small_window:
+            if small_ui_elements:
+                small_window_note = (
+                    "SMALL WINDOW DETECTED — EXACT UIA COORDINATES (normalized 0-1000):\n"
+                    "If the target button, toggle, tab, input, or item is listed below, USE its exact \"bbox\" directly "
+                    "(with \"coord_space\": \"normalized\") instead of guessing visually! "
+                    "If the window can be maximized, you may also maximize it first.\n"
+                    + json.dumps(small_ui_elements, ensure_ascii=False)
+                )
+            else:
+                small_window_note = (
+                    "SMALL WINDOW DETECTED: Prefer maximizing/expanding it first if possible. "
+                    "If fixed-size, use the fine 50-unit cyan grid lines and red previous-click crosshair to click accurately."
+                )
+        memory = get_execution_memory(
+            action_history,
+            completed_steps=completed_steps,
+            last_checklist=last_checklist,
+        )
         loop_warning = detect_loop_warning(action_history)
         prompt = f"""
 USER_TASK:
@@ -803,10 +955,14 @@ SCREEN_DIMENSIONS:
 {json.dumps(dimensions)}
 SCREEN_STATE:
 {screen_note}
+SMALL_WINDOW_UI_ELEMENTS:
+{small_window_note}
 COORDINATE_REFINEMENT:
 {coord_refinement_note}
 VISUAL_VERIFICATION_CHECK:
 {text_verify_note}
+TOGGLE_AND_DEVICE_CHECK:
+{toggle_device_note}
 EXECUTION_MEMORY:
 {json.dumps(memory, ensure_ascii=False, default=str)}
 LOOP_WARNING:
@@ -830,6 +986,7 @@ RULES:
 12. Return valid JSON using the required response schema.
 13. Respect every word of USER_TASK: on YouTube, NEVER play Shorts unless the user explicitly asks for Shorts. Always inspect 5-6+ candidates, record each one you see (title, channel, duration, normal video vs. Short, scroll position) in "reason" so you remember them in EXECUTION_MEMORY, and scroll back to the exact best match to play it.
 14. NEVER ASSUME from memory—always navigate to the actual requested page/section first and visually verify what is really there (e.g., "first video in YouTube history" means opening YouTube -> History and playing the real entry, NOT guessing/searching "Me at the zoo").
+15. DO NOT RE-DO COMPLETED WORK: Always check "completed_steps_so_far" and "last_checklist" in EXECUTION_MEMORY alongside the CURRENT screenshot! If the requested task or subtask has ALREADY been completed (e.g., message already appears in chat/Sent, email sent toast shown, post published, file downloaded/saved, device says Connected, event created), DO NOT re-open, re-type, re-send, or re-do it—immediately mark all satisfied items in "requirements_checklist" with short "note" evidence, fill "verification_evidence", set "actions": [], and set "completed": true.
 """
         try:
             response = chat_completion(
@@ -838,7 +995,7 @@ RULES:
                 model=model,
                 mime_type="image/png",
                 image_bytes=image_bytes,
-                temperature=0.0,
+                temperature=0.2,
                 max_tokens=4096,
                 json_mode=True,
                 system_prompt=system_prompt_text,
@@ -866,6 +1023,14 @@ RULES:
         plan = result.get("execution_plan")
         if isinstance(plan, list) and plan:
             last_plan = plan
+        checklist = result.get("requirements_checklist")
+        if isinstance(checklist, list) and checklist:
+            last_checklist = checklist
+            for item in checklist:
+                if isinstance(item, dict) and item.get("satisfied") is True:
+                    req = str(item.get("requirement") or "").strip()
+                    if req and req not in completed_steps:
+                        completed_steps.append(req)
         _emit("plan", cycle=cycle, result=result)
         actions = result.get("actions", [])
         if not isinstance(actions, list):
@@ -909,7 +1074,10 @@ RULES:
             rejected_completions += 1
             recovery_message = (
                 f"Completion rejected: {evidence}. "
-                "Verify the actual task requirements."
+                "DO NOT re-execute or repeat already-completed actions! "
+                "If the task is ALREADY visibly done on the current screenshot, simply return "
+                "\"completed\": true with \"actions\": [], fill a non-empty \"note\" for every item in "
+                "\"requirements_checklist\", and provide a clear \"verification_evidence\" string."
             )
             print(recovery_message)
             action_history.append({
