@@ -60,7 +60,7 @@ export default function App() {
   const [providers, setProviders] = useState([]);
   const [provider, setProvider] = useState("gemini");
   const [modelOverride, setModelOverride] = useState("");
-  const [maxCycles, setMaxCycles] = useState(25);
+  const [maxCycles, setMaxCycles] = useState(100);
 
   const [conversations, setConversations] = useState([]);
   const [activeId, setActiveId] = useState(null);
