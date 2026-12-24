@@ -1,33 +1,157 @@
 import ast
+import asyncio
+import json
 import platform
 import re
 import time
-import json
-import pyautogui
 from io import BytesIO
-from PIL import ImageDraw
-from routers import chat_completion
-from setup_store import ensure_setup_gui, has_screen_permission
-from tools import click, left_click, right_click, move_cursor, reveal_taskbar, press_key, press_keys, long_press_key, type_text, paste_text, set_clipboard_text, drag, paint_tool, scroll, serper_search
+from pathlib import Path
 
+import numpy as np
+import pyautogui
+from PIL import Image, ImageDraw
+
+from routers import REQUEST_TIMEOUT, chat_completion, live_chat_completion, live_client
+from setup_store import ensure_setup_gui, has_screen_permission
+from tools import (
+    click,
+    drag,
+    get_screen_size,
+    left_click,
+    long_press_key,
+    maximize_active_window,
+    move_cursor,
+    paint_tool,
+    paste_text,
+    press_key,
+    press_keys,
+    reveal_taskbar,
+    right_click,
+    screenshot as win_screenshot,
+    scroll,
+    serper_search,
+    set_clipboard_text,
+    start_screen_recording,
+    stop_screen_recording,
+    type_text,
+)
+BASE_DIR = Path(__file__).resolve().parent
+SCREENSHOT_PATH = BASE_DIR / "screenshot.png"
+DEFAULT_SCREENSHOT_DIR = Path("C:/Livin") if platform.system() == "Windows" else Path.home() / "Livin"
 PROVIDER = "gemini"
 MODEL = None
+USE_LIVE_CLIENT = True
 CURRENT_OS = platform.system()
 def write_file_content(path: str, content: str):
     with open(path, "w", encoding="utf-8") as f:
         f.write(content)
     print(f"Wrote file: {path}")
-
-
 def wait_seconds(seconds: float = 2.0):
     time.sleep(max(0.1, float(seconds)))
+def _sanitize_screenshot_filename(filename: str | None) -> str:
+    if filename and isinstance(filename, str) and filename.strip():
+        name = Path(filename.strip()).name
+        name = re.sub(r'[<>:"/\\|?*]+', "_", name).strip(" .")
+        if name:
+            if not name.lower().endswith(".png"):
+                name = f"{name}.png"
+            return name
+    return f"screenshot_{time.strftime('%Y%m%d_%H%M%S')}.png"
+def screenshot(
+    filename: str | None = None,
+    folder: str | None = None,
+    region: list[int] | tuple[int, int, int, int] | None = None,
+) -> dict:
+    """Capture a full-screen or region screenshot using tools.screenshot (Win32 GDI on Windows)."""
+    save_dir = Path(folder).expanduser() if folder and str(folder).strip() else DEFAULT_SCREENSHOT_DIR
+    save_dir.mkdir(parents=True, exist_ok=True)
+    clean_name = _sanitize_screenshot_filename(filename)
+    path = save_dir / clean_name
+    if path.exists():
+        stem = path.stem
+        path = save_dir / f"{stem}_{time.strftime('%Y%m%d_%H%M%S')}.png"
+
+    parsed_region = None
+    if region is not None:
+        if not isinstance(region, (list, tuple)) or len(region) != 4:
+            raise ValueError("region must be [x, y, width, height]")
+        sw, sh = get_screen_size()
+        rx, ry, rw, rh = (int(round(v)) for v in region)
+        rx = max(0, min(sw - 1, rx))
+        ry = max(0, min(sh - 1, ry))
+        rw = max(1, min(sw - rx, rw))
+        rh = max(1, min(sh - ry, rh))
+        parsed_region = (rx, ry, rw, rh)
+
+    png_bytes = win_screenshot(region=parsed_region, save_path=str(path))
+    with Image.open(BytesIO(png_bytes)) as img:
+        width, height = img.size
+
+    print(f"Saved screenshot to {path} ({width}x{height}, region={parsed_region})")
+    return {
+        "success": True,
+        "path": str(path),
+        "filename": path.name,
+        "region": list(parsed_region) if parsed_region else None,
+        "width": width,
+        "height": height,
+    }
 
 
+def _sanitize_recording_filename(filename: str | None) -> str:
+    if filename and isinstance(filename, str) and filename.strip():
+        name = Path(filename.strip()).name
+        name = re.sub(r'[<>:"/\\|?*]+', "_", name).strip(" .")
+        if name:
+            if not name.lower().endswith(".mp4"):
+                name = f"{name}.mp4"
+            return name
+    return f"recording_{time.strftime('%Y%m%d_%H%M%S')}.mp4"
+
+
+def record_screen(
+    filename: str | None = None,
+    folder: str | None = None,
+    region: list[int] | tuple[int, int, int, int] | None = None,
+    fps: int = 15,
+    duration: float | None = None,
+) -> dict:
+    """Start or run a full-screen or cropped Win32 GDI screen recording saved as MP4."""
+    save_dir = Path(folder).expanduser() if folder and str(folder).strip() else DEFAULT_SCREENSHOT_DIR
+    save_dir.mkdir(parents=True, exist_ok=True)
+    clean_name = _sanitize_recording_filename(filename)
+    path = save_dir / clean_name
+    if path.exists():
+        path = save_dir / f"{path.stem}_{time.strftime('%Y%m%d_%H%M%S')}.mp4"
+
+    parsed_region = None
+    if region is not None:
+        if not isinstance(region, (list, tuple)) or len(region) != 4:
+            raise ValueError("region must be [x, y, width, height]")
+        sw, sh = get_screen_size()
+        rx, ry, rw, rh = (int(round(v)) for v in region)
+        rx = max(0, min(sw - 1, rx))
+        ry = max(0, min(sh - 1, ry))
+        rw = max(1, min(sw - rx, rw))
+        rh = max(1, min(sh - ry, rh))
+        parsed_region = (rx, ry, rw, rh)
+
+    res = start_screen_recording(region=parsed_region, save_path=str(path), fps=fps, duration=duration)
+    print(f"Screen recording -> {path} (region={parsed_region}, fps={fps}, duration={duration}): {res}")
+    return res
+
+
+def stop_recording() -> dict:
+    """Stop the active Win32 GDI screen recording."""
+    res = stop_screen_recording()
+    print(f"Stopped screen recording: {res}")
+    return res
 AVAILABLE_ACTIONS = {
     "click": click,
     "left_click": left_click,
     "right_click": right_click,
     "move_cursor": move_cursor,
+    "maximize_active_window": maximize_active_window,
     "reveal_taskbar": reveal_taskbar,
     "press_key": press_key,
     "press_keys": press_keys,
@@ -40,14 +164,27 @@ AVAILABLE_ACTIONS = {
     "scroll": scroll,
     "serper_search": serper_search,
     "write_file": write_file_content,
+    "screenshot": screenshot,
+    "record_screen": record_screen,
+    "stop_recording": stop_recording,
     "wait": wait_seconds,
 }
-
 ENHANCE_SYSTEM_PROMPT = """
 You are Livin, a desktop automation agent currently running on __CURRENT_OS__ (supports both Windows and Linux desktops).
 Think and act like a careful human user: observe the ENTIRE current SCREENSHOT first, check what is already open or done, and take the most natural next step.
 
 HUMAN-LIKE REASONING:
+- ORDERED SUBTASK PLANNING (FIRST IDENTIFY WHAT RUNS FIRST):
+  - Before taking any action, break USER_TASK into an ordered "execution_plan" of subtasks in strict dependency order (Step 1 -> Step 2 -> Step 3 -> ...), and identify which subtask MUST be executed first.
+  - Example ("convert aiengineer pdf in Downloads to Word and send it to Rohit"):
+    Step 1: Open iLovePDF PDF-to-Word in Chrome.
+    Step 2: Select the exact "aiengineer" PDF from Downloads (single-click to select and verify filename), then convert and download the Word (.docx) file.
+    Step 3: Verify the converted Word (.docx) file is downloaded.
+    Step 4: Open the chat/email app, select Rohit, attach ONLY the verified converted Word (.docx) file, and send it.
+  - Execute ONE subtask at a time. On the next screenshot, clearly verify that the current subtask succeeded before moving to the next subtask.
+- FILE SELECTION & DOWNLOAD ACCURACY (NEVER SEND WRONG FILES OR RE-DOWNLOAD):
+  - When picking a file in Downloads, File Explorer, or any Open/Upload/Attach dialog, ALWAYS click the file ONCE to select/highlight it, visually verify its exact name and extension (e.g. .pdf vs .docx) match the required file, and ONLY then click Open / Upload / Send. Never click or send the wrong file!
+  - VERIFY DOWNLOADS FIRST: Before clicking any Download button again, check the browser's download bar/icon or the Downloads folder to verify whether the file has already downloaded (or is still in progress). If it is still downloading, wait ("wait") until it finishes; once verified as downloaded, use that file directly—NEVER re-download an already-downloaded file!
 - ALWAYS inspect the ENTIRE current screenshot first—open windows, desktop icons, modals, active inputs, and status—before deciding your next step.
 - Do not launch a new application instance unnecessarily if it is already open on screen.
 - Never assume a fixed screen resolution.
@@ -56,7 +193,7 @@ HUMAN-LIKE REASONING:
   - Already "Paired" / in saved devices -> click "Connect" directly (do NOT go to "Add device").
   - Not listed / not paired -> only then click "Add device" -> Bluetooth and pair it.
 - Apply the same common-sense check to every task: Wi-Fi, apps, browser tabs, logged-in accounts, files, downloads, and settings. Check prerequisites (e.g., is Bluetooth/Wi-Fi turned on?) before concluding something is missing.
-- NEED CLARITY OR DATA? If you are unsure what the user is asking for or need external facts, official URLs, documentation, or current information, call "serper_search" (Google search) first and read the returned results from ACTION_HISTORY before acting or guessing.
+- NEED CLARITY, SUGGESTIONS OR DATA? If the user asks you to suggest something, leaves details unspecified, or you need external facts, official URLs, documentation, or current information, you can either call "serper_search" (Google search) and read the returned results from ACTION_HISTORY, OR open ChatGPT (chatgpt.com in Google Chrome) to clarify your query and get strong ideas/options before acting or guessing.
 - BOOKINGS, TICKETS & COMPARISONS:
   - Visit ONLY safe, trusted, secure (HTTPS/official) sources.
   - DIRECT MATCH FIRST: If a Google/Serper search or listing already points directly to a matching option (for example, tickets at Prozone Mall for ₹60), go straight into that specific page to verify availability, timing, and exact price—do NOT waste time checking other theaters/sources once the exact requirement is confirmed.
@@ -66,6 +203,7 @@ HUMAN-LIKE REASONING:
 
 AVAILABLE FUNCTIONS (use exact function_name and params keys):
 - move_cursor: {"function_name": "move_cursor", "coord_space": "normalized", "bbox": [left, top, right, bottom]}
+- maximize_active_window: {"function_name": "maximize_active_window", "params": {}} (maximizes/expands the active window)
 - click: {"function_name": "click", "coord_space": "normalized", "bbox": [left, top, right, bottom], "params": {"button": "left"}}
 - type_text: {"function_name": "type_text", "params": {"text": "short single-line text only (NEVER for code)"}}
 - paste_text: {"function_name": "paste_text", "params": {"text": "multi-line code or long text", "replace": true}}
@@ -76,7 +214,16 @@ AVAILABLE FUNCTIONS (use exact function_name and params keys):
 - serper_search: {"function_name": "serper_search", "params": {"query": "search query", "num": 5}}
 - write_file: {"function_name": "write_file", "params": {"path": "file.py", "content": "..."}}
 - wait: {"function_name": "wait", "params": {"seconds": 2}}
-
+- screenshot: {"function_name": "screenshot", "coord_space": "normalized", "bbox": [left, top, right, bottom], "params": {"filename": "descriptive_unique_name.png", "folder": "C:/Livin"}}
+  - Uses the native Win32 GDI screenshot API (via tools.screenshot) to capture and save either the FULL screen (omit "bbox" and "region") or a SPECIFIC region (provide "bbox": [left, top, right, bottom] or "params.region": [x, y, w, h] with "coord_space": "normalized").
+  - If the user specifies a folder/location, pass that in "folder"; otherwise omit "folder" to use the default (C:/Livin). The folder is created automatically.
+  - ALWAYS choose a clear, descriptive, unique "filename" that matches what was captured (e.g., "youtube_homepage.png", "calculator_result.png")—do NOT reuse "screenshot.png" every time.
+  - If the user asks to capture a specific area/window/section, carefully identify its exact "bbox": [left, top, right, bottom] on the cyan 0-1000 grid so nothing is cut off before saving.
+- record_screen: {"function_name": "record_screen", "coord_space": "normalized", "bbox": [left, top, right, bottom], "params": {"filename": "descriptive_recording.mp4", "folder": "C:/Livin", "fps": 15, "duration": 10}}
+  - Uses the native Win32 GDI API + ffmpeg to record either the FULL screen (omit "bbox" and "region") or a SPECIFIC cropped region (provide "bbox": [left, top, right, bottom] or "params.region": [x, y, w, h] with "coord_space": "normalized").
+  - If "duration" is provided (in seconds), records for that duration and saves automatically. If "duration" is omitted, starts recording in the background until you call "stop_recording".
+  - Uses "folder" if specified, otherwise C:/Livin. Always pick a descriptive unique "filename" ending in .mp4.
+- stop_recording: {"function_name": "stop_recording", "params": {}} (stops the active Win32 screen recording and finalizes the MP4 file)
 - paint_tool: {"function_name": "paint_tool", "coord_space": "normalized", "params": {"points": [[x1, y1], [x2, y2], ...]}}
   (Performs a quick first tap, then presses and holds on the second tap while dragging through all points to draw any shape/line/stroke in Paint.)
 
@@ -91,8 +238,7 @@ COORDINATE RULES:
 6. SWITCH STRATEGY IF STUCK: If one approach does not work after 1-2 tries (or if you see a LOOP_WARNING), switch to a different method (e.g., use right_click on a message/item for context menu actions like "Forward", scroll to find a different visible button/menu, or only if no UI option exists, use keyboard shortcuts like Command Palette press_keys [17, 16, 80]).
 7. PAGE LOADING & UI-FIRST PRIORITY:
    - If the page or browser tab is still loading (spinner, skeleton loader, blank/partial content, or loading indicator), DO NOT click or navigate away—return "actions": [] (or "wait") so the loop waits until loading completes.
-   - ALWAYS prioritize clicking visible UI buttons, icons, tabs, menus, or sections FIRST. Different PCs and operating systems use different keyboard shortcuts, so ONLY use "press_keys" as a fallback when NO visible UI option exists.
-   - Whenever you use "press_keys" (other than ["alt", "space"] or ["ctrl", "a"]), you MUST include "no_ui_option_reason": "<why no visible UI element exists>" inside the action object; otherwise it will be rejected.
+   - ALWAYS prioritize clicking visible UI buttons, icons, tabs, menus, or sections FIRST. Use "press_keys" only as a fallback when no visible UI option exists.
    - Do NOT use URL/link-based navigation in the address bar when a visible UI button can perform the next step.
 8. DEFAULT BROWSER & EXTERNAL APPS:
    - Always use Google Chrome by default for all browser/web tasks unless the user explicitly specifies another browser.
@@ -107,15 +253,24 @@ COORDINATE RULES:
    - Match the user's EXACT requested start time, end time/duration, date, title, and attendees (for example, "meet at 1pm" means Start Time MUST be 1:00 PM—NOT 12:30 PM or any neighboring slot).
    - Never rely on clicking an approximate calendar grid slot alone; ALWAYS inspect the Start Time, End Time, and Date fields in the event form/popup. If any field differs from the user's request (e.g., shows 12:30pm instead of 1:00pm), click that time field and set/select the exact requested time BEFORE clicking "Save" or "Create".
    - If you already saved an event with the wrong time/date, edit or fix it to match the exact requested time before marking the task complete.
-11. Do not execute Git commands until the required terminal (e.g., cmd or Git Bash) is visibly verified on screen.
-11. CODE EDITORS & CODING QUESTIONS (MANDATORY):
+11. GIT & TERMINAL SAFETY:
+   - Do not execute Git commands until the required terminal (e.g., cmd or Git Bash) is visibly verified on screen.
+12. CODE EDITORS & CODING QUESTIONS (MANDATORY):
    - NEVER use "type_text" and NEVER use "paste_text" (Ctrl+V) to enter code in any code editor!
    - Write code that reads from user input (input() / sys.stdin) according to the question's input/output format; NEVER hardcode built-in/sample test data unless the question explicitly requires a function-only signature with no input().
    - To enter code into the editor, ONLY use this exact sequence:
      1) Click inside the code editor; if there is existing code, press Ctrl+A ("press_keys" {"keys": ["ctrl", "a"]}) and Backspace ("press_key" {"key": "backspace"}).
      2) Call "copy_to_clipboard" with {"text": "<your complete solution code>"}.
+     3) Press Alt+Space ("press_keys" {"keys": ["alt", "space"]}) to open the Copy/Paste popup.
+     4) On the next screenshot, hover the mouse over the "Paste" section in that popup ("move_cursor" with its bbox) and then press/click it ("click" with its bbox). Do NOT use any other method!
      5) Once the code appears in the editor, ALWAYS run/check it first (click Check / Run / Submit) and inspect the result on the next screenshot. Only if the result shows an error or wrong answer, repeat steps 1-4 to replace it with corrected code and run again.
-12. STRICT COMPLETION VERIFICATION & REQUIREMENTS CHECKLIST:
+13. TOGGLES, SCREEN RECORDING & SMALL WINDOW SAFETY:
+   - ALWAYS check the status of the previous step on the fresh screenshot BEFORE taking the next action. Never repeat a step that already succeeded!
+   - FOR ANY ON/OFF TOGGLE (Bluetooth, Wi-Fi, Mute, Screen Record, etc.): carefully check its current state (color, switch position, label, timer, or indicator) BEFORE clicking. If it is already ON/enabled (e.g., Bluetooth is already ON), do NOT click it again—move straight to the next step (e.g., connect to the device or play the song). If you just clicked a toggle, WAIT 1-2s and verify the new screenshot before touching it again so you never toggle it ON and OFF repeatedly!
+   - SMALL / SHORTER OR MINIMIZED WINDOWS (MANDATORY): If the target app or browser window is small, short, restored, or minimized, NEVER work inside the small/minimized window! FIRST restore it (if minimized) and maximize/expand it immediately (click its Maximize button or call "maximize_active_window") so all UI controls are clearly visible, THEN perform the task on the next screenshot. Only if a window truly cannot be expanded (fixed-size popup, dialog, Quick Settings), inspect it carefully and aim directly at the exact option.
+   - BLOCKED / MISSED CLICKS: If clicking one side/edge of a button or option is blocked or causes minimal screen change, do NOT repeat the exact same pixel—try clicking a nearby area slightly offset inside the same control (e.g., center or opposite side) or scroll/switch strategy.
+   - SCREENSHOT & RECORDING REGION VERIFICATION: For screenshot or screen-recording selections, use "drag" (which clicks first at start_x, start_y and immediately drags to end_x, end_y). Before saving any screenshot or finishing a recording, visually verify on the preview/fresh screenshot that the ENTIRE requested part is fully covered with nothing cut off—NEVER save without verifying! If anything is cut off, re-drag with a small margin around the full requested region and verify again.
+14. STRICT COMPLETION VERIFICATION & REQUIREMENTS CHECKLIST:
    - Read EVERY SINGLE WORD of USER_TASK—every name, app, location, date, time, price limit, constraint, and detail matters. Do NOT miss or skip any word.
    - On every cycle, populate "requirements_checklist" with EVERY distinct requirement from USER_TASK, marking each "satisfied": true or false with a short note.
    - NEVER set "completed": true in the same step that returns "actions", and NEVER set "completed": true if any item in "requirements_checklist" has "satisfied": false.
@@ -124,7 +279,12 @@ COORDINATE RULES:
 Return ONLY valid JSON:
 {
     "status": "executing",
-    "reason": "Describe what is currently visible on screen, what previous actions achieved, and what this step does.",
+    "execution_plan": [
+        "1. First prerequisite subtask",
+        "2. Next dependent subtask"
+    ],
+    "current_step": "1. First prerequisite subtask — verify status",
+    "reason": "Describe what is currently visible on screen, whether the previous subtask succeeded, and what this step does.",
     "requirements_checklist": [
         {"requirement": "First requirement from USER_TASK", "satisfied": false, "note": "What remains"}
     ],
@@ -144,8 +304,8 @@ Return ONLY valid JSON:
 }
 """
 
-def _draw_normalized_grid(image):
-    """Overlay a subtle 0-1000 coordinate ruler grid onto a copy of the screenshot for accurate VLM localization."""
+def _draw_normalized_grid(image, last_click_norm: tuple[int, int] | None = None):
+    """Overlay a subtle 0-1000 coordinate ruler grid (and optional red last-click crosshair) for accurate VLM localization."""
     gridded = image.convert("RGBA")
     overlay = gridded.copy()
     draw = ImageDraw.Draw(overlay)
@@ -159,31 +319,83 @@ def _draw_normalized_grid(image):
         draw.text((x + 4, 3), str(step), fill=(0, 255, 255, 230))
         draw.rectangle([2, y + 2, 28, y + 15], fill=(0, 0, 0, 170))
         draw.text((4, y + 3), str(step), fill=(0, 255, 255, 230))
+    if last_click_norm is not None:
+        nx, ny = last_click_norm
+        cx = round((nx / 1000.0) * w)
+        cy = round((ny / 1000.0) * h)
+        r = 10
+        draw.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(255, 50, 50, 240), width=2)
+        draw.line([(cx - r - 6, cy), (cx + r + 6, cy)], fill=(255, 50, 50, 240), width=2)
+        draw.line([(cx, cy - r - 6), (cx, cy + r + 6)], fill=(255, 50, 50, 240), width=2)
+        label = f"prev:{nx},{ny}"
+        lx = min(w - 75, max(2, cx + r + 4))
+        ly = max(2, cy - r - 14)
+        draw.rectangle([lx - 2, ly - 1, lx + 68, ly + 12], fill=(0, 0, 0, 200))
+        draw.text((lx, ly), label, fill=(255, 100, 100, 255))
     return overlay.convert("RGB")
 
 
-def capture_screen(max_width: int = 1280):
-    screenshot = pyautogui.screenshot()
-    screen_width, screen_height = pyautogui.size()
+def _screen_fingerprint(image: Image.Image) -> np.ndarray:
+    """Compute a compact grayscale thumbnail for fast change detection between cycles."""
+    return np.asarray(image.convert("L").resize((64, 36)), dtype=np.int16)
+
+
+def _screen_change_ratio(prev_fp: np.ndarray | None, curr_fp: np.ndarray) -> float | None:
+    if prev_fp is None:
+        return None
+    diff = np.abs(curr_fp - prev_fp)
+    return float((diff > 10).mean())
+
+
+def _cleanup_temp_screenshots():
+    """Delete any temporary screenshot files inside the project folder."""
+    project_root = BASE_DIR.parent
+    for candidate in (
+        SCREENSHOT_PATH,
+        project_root / "screenshot.png",
+        project_root / "current_screen.png",
+        BASE_DIR / "current_screen.png",
+    ):
+        try:
+            if candidate.exists():
+                candidate.unlink()
+        except Exception:
+            pass
+
+
+def capture_screen(
+    max_width: int = 1280,
+    last_click_norm: tuple[int, int] | None = None,
+    image_format: str = "PNG",
+):
+    """Capture screen via Win32 GDI strictly in memory without saving to the project folder."""
+    png_bytes = win_screenshot(region=None, save_path=None)
+    screenshot = Image.open(BytesIO(png_bytes)).convert("RGB")
+    screen_width, screen_height = get_screen_size()
     if max_width and screenshot.width > max_width:
         scale = max_width / screenshot.width
         screenshot = screenshot.resize(
             (max_width, max(1, round(screenshot.height * scale)))
         )
     screenshot_width, screenshot_height = screenshot.size
-    screenshot.save("screenshot.png", format="PNG")
-    gridded = _draw_normalized_grid(screenshot)
+    fingerprint = _screen_fingerprint(screenshot)
+    gridded = _draw_normalized_grid(screenshot, last_click_norm=last_click_norm)
     buffer = BytesIO()
-    gridded.save(buffer, format="PNG")
+    fmt = image_format.upper()
+    if fmt == "JPEG":
+        gridded.save(buffer, format="JPEG", quality=82)
+    else:
+        gridded.save(buffer, format="PNG")
     image_bytes = buffer.getvalue()
+    _cleanup_temp_screenshots()
     dimensions = {
         "screenshot_width": screenshot_width,
         "screenshot_height": screenshot_height,
         "screen_width": screen_width,
-        "screen_height": screen_height
+        "screen_height": screen_height,
     }
     print("Screen dimensions:", dimensions)
-    return image_bytes, dimensions
+    return image_bytes, dimensions, fingerprint
 
 
 def is_repeated_action(action, previous_action):
@@ -195,7 +407,7 @@ def is_repeated_action(action, previous_action):
 def resolve_action_coordinates(action: dict, dimensions: dict, crop_offset=(0, 0)) -> dict:
     """Convert screenshot/normalized/bbox coordinates into clamped integer Windows desktop coordinates."""
     function_name = action.get("function_name")
-    if function_name not in ("click", "left_click", "right_click", "move_cursor", "drag", "paint_tool", "scroll"):
+    if function_name not in ("click", "left_click", "right_click", "move_cursor", "drag", "paint_tool", "scroll", "screenshot", "record_screen"):
         return dict(action.get("params", {}))
 
     params = dict(action.get("params", {}))
@@ -222,6 +434,22 @@ def resolve_action_coordinates(action: dict, dimensions: dict, crop_offset=(0, 0
         return dx, dy
 
     bbox = action.get("bbox") or params.pop("bbox", None)
+    if function_name in ("screenshot", "record_screen"):
+        if isinstance(bbox, (list, tuple)) and len(bbox) == 4:
+            left, top, right, bottom = bbox
+            x1, y1 = _to_desktop(left, top)
+            x2, y2 = _to_desktop(right, bottom)
+            if x2 > x1 and y2 > y1:
+                params["region"] = [x1, y1, x2 - x1, y2 - y1]
+                print(f"Resolved {function_name} bbox {bbox} ({coord_space}) -> region={params['region']}")
+        elif isinstance(params.get("region"), (list, tuple)) and len(params["region"]) == 4:
+            rx, ry, rw, rh = params["region"]
+            x1, y1 = _to_desktop(rx, ry)
+            x2, y2 = _to_desktop(rx + rw, ry + rh)
+            if x2 > x1 and y2 > y1:
+                params["region"] = [x1, y1, x2 - x1, y2 - y1]
+                print(f"Resolved {function_name} region {[rx, ry, rw, rh]} ({coord_space}) -> region={params['region']}")
+        return params
     if isinstance(bbox, (list, tuple)) and len(bbox) == 4 and function_name != "paint_tool":
         left, top, right, bottom = bbox
         center_x = (left + right) / 2
@@ -294,8 +522,9 @@ def detect_loop_warning(action_history: list[dict]) -> str:
     recent = [h.get("executed", []) for h in action_history[-4:-1]]
     if any(_actions_similar(latest, prev) for prev in recent):
         return (
-            "LOOP_WARNING: You are repeating an action from a recent cycle without completing the step! "
-            "Do NOT click the same spot again. Switch to a different method (e.g., right_click a message/item for a context menu like Forward, use keyboard shortcuts, scroll, or click a different button)."
+            "LOOP_WARNING: You are repeating an action from a recent cycle! "
+            "Check on the screenshot whether that step already succeeded (e.g., a toggle like Bluetooth/Wi-Fi is already ON—do NOT toggle it again!). "
+            "If the click was blocked or missed, try a nearby offset inside the control, maximize the window first, scroll, or switch strategy."
         )
     return ""
 
@@ -356,6 +585,122 @@ def show_answer_box(answer: str, show_popup: bool = True) -> None:
                 root.destroy()
         except Exception:
             pass
+def get_action_signature(actions):
+    signatures = []
+    for action in actions:
+        name = action.get("function_name", "")
+        params = action.get("params", {})
+        if name in ("click", "left_click", "right_click", "move_cursor"):
+            bbox = action.get("bbox")
+            if bbox and len(bbox) == 4:
+                x = round((bbox[0] + bbox[2]) / 2 / 40)
+                y = round((bbox[1] + bbox[3]) / 2 / 40)
+                signatures.append((name, x, y))
+            else:
+                signatures.append((name, str(params)))
+        else:
+            signatures.append((name, json.dumps(params, sort_keys=True, default=str)))
+    return tuple(signatures)
+def detect_repeated_action(signature, history, threshold=3):
+    if not signature:
+        return False
+    count = 0
+    for item in history:
+        if item.get("signature") == signature:
+            count += 1
+    return count >= threshold - 1
+def get_execution_memory(history):
+    return {
+        "recent_actions": history[-10:],
+        "failed_actions": [
+            item for item in history
+            if item.get("failed") or item.get("loop_detected")
+        ][-10:]
+    }
+def validate_completion(result):
+    if result.get("completed") is not True:
+        return False, "Task is not completed."
+    if result.get("actions"):
+        return False, "Completion cannot contain actions."
+    checklist = result.get("requirements_checklist")
+    if not isinstance(checklist, list) or not checklist:
+        return False, "Missing requirements checklist."
+    for item in checklist:
+        if not isinstance(item, dict):
+            return False, "Invalid requirement format."
+        if item.get("satisfied") is not True:
+            return False, f"Unsatisfied requirement: {item.get('requirement')}"
+        if not item.get("note"):
+            return False, "Missing requirement evidence."
+    evidence = result.get("verification_evidence")
+    if not isinstance(evidence, str) or not evidence.strip():
+        return False, "Missing verification evidence."
+    return True, evidence
+
+def _run_live_bridge(provider, model, system_prompt, timeout=REQUEST_TIMEOUT):
+    """Maintain a single persistent Gemini Live session on a background event loop."""
+    loop = asyncio.new_event_loop()
+    state = {"session": None, "cm": None, "ready": asyncio.Event(), "stop": None}
+
+    async def _startup():
+        state["stop"] = asyncio.Event()
+        cm = live_client(
+            system_prompt=system_prompt,
+            model=model,
+            response_modalities=["AUDIO"],
+            temperature=0.0,
+        )
+        state["cm"] = cm
+        state["session"] = await cm.__aenter__()
+        state["ready"].set()
+        await state["stop"].wait()
+        await cm.__aexit__(None, None, None)
+
+    def _thread_main():
+        asyncio.set_event_loop(loop)
+        try:
+            loop.run_until_complete(_startup())
+        except Exception as exc:
+            state["error"] = exc
+            state["ready"].set()
+        finally:
+            loop.close()
+
+    import threading
+    t = threading.Thread(target=_thread_main, daemon=True)
+    t.start()
+
+    deadline = time.monotonic() + timeout
+    while not state["ready"].is_set() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    if not state["ready"].is_set():
+        raise TimeoutError(f"Gemini Live connection timed out after {timeout:.0f}s")
+    if "error" in state:
+        raise state["error"]
+
+    def ask(prompt: str, image_bytes: bytes, mime_type: str = "image/jpeg") -> str:
+        fut = asyncio.run_coroutine_threadsafe(
+            live_chat_completion(
+                state["session"],
+                prompt=prompt,
+                image_bytes=image_bytes,
+                mime_type=mime_type,
+                json_mode=True,
+                timeout=timeout,
+            ),
+            loop,
+        )
+        return fut.result(timeout=timeout + 5)
+
+    def close():
+        if state["stop"] is not None and not loop.is_closed():
+            try:
+                loop.call_soon_threadsafe(state["stop"].set)
+            except Exception:
+                pass
+        t.join(timeout=5)
+
+    return ask, close
 
 
 def automation(
@@ -366,243 +711,473 @@ def automation(
     task: str | None = None,
     on_event=None,
     stop_event=None,
+    use_live: bool = USE_LIVE_CLIENT,
 ):
-    def _emit(event_type: str, **data):
+    def _emit(event_type, **data):
+        if on_event is not None:
+            try:
+                on_event({"type": event_type, **data})
+            except Exception:
+                pass
+    if on_event is None:
+        _, granted = ensure_setup_gui(provider)
+        if not granted:
+            return {
+                "status": "failed",
+                "message": "Screen permission denied.",
+                "cycles": 0
+            }
+    elif not has_screen_permission():
+        return {
+            "status": "failed",
+            "message": "Screen permission not granted.",
+            "cycles": 0
+        }
+    system_prompt_text = ENHANCE_SYSTEM_PROMPT.replace("__CURRENT_OS__", CURRENT_OS)
+    live_ask = None
+    live_close = None
+    if provider == "gemini" and use_live:
+        try:
+            live_ask, live_close = _run_live_bridge(
+                provider=provider,
+                model=model,
+                system_prompt=system_prompt_text,
+                timeout=REQUEST_TIMEOUT,
+            )
+            print("[Live] Connected to Gemini Live client session.")
+            _emit("info", cycle=0, message="Connected to Gemini Live session.")
+        except Exception as exc:
+            print(f"[Live] Could not connect to Gemini Live ({exc}); falling back to standard client.")
+            _emit("info", cycle=0, message=f"Live client unavailable ({exc}); using standard client.")
+            live_ask = None
+            live_close = None
+
+    try:
+        return _automation_loop(
+            provider=provider,
+            model=model,
+            max_cycles=max_cycles,
+            task=task,
+            on_event=on_event,
+            stop_event=stop_event,
+            system_prompt_text=system_prompt_text,
+            live_ask=live_ask,
+        )
+    finally:
+        if live_close is not None:
+            live_close()
+
+
+def _automation_loop(
+    provider,
+    model,
+    max_cycles,
+    task,
+    on_event,
+    stop_event,
+    system_prompt_text,
+    live_ask=None,
+):
+    def _emit(event_type, **data):
         if on_event is not None:
             try:
                 on_event({"type": event_type, **data})
             except Exception:
                 pass
 
-    if on_event is None:
-        _, granted = ensure_setup_gui(provider)
-        if not granted:
-            print("Screen reading permission denied. Stopping.")
-            return {"status": "failed", "message": "Screen reading permission denied.", "cycles": 0}
-    elif not has_screen_permission():
-        msg = "Screen reading permission not granted. Please grant permission in the setup dialog."
-        _emit("stopped", cycle=0, status="failed", message=msg)
-        return {"status": "failed", "message": msg, "cycles": 0}
-
     KEY_MAP = {
-    "win": 0x5B,
-    "lwin": 0x5B,
-    "rwin": 0x5C,
-    "enter": 0x0D,
-    "tab": 0x09,
-    "esc": 0x1B,
-    "escape": 0x1B,
-    "space": 0x20,
-    "backspace": 0x08,
-    "delete": 0x2E,
-    "up": 0x26,
-    "down": 0x28,
-    "left": 0x25,
-    "right": 0x27,
-    "ctrl": 0x11,
-    "shift": 0x10,
-    "alt": 0x12,
-}
-    previous_action = None
-    action_history = []
+        "win": 0x5B,
+        "lwin": 0x5B,
+        "rwin": 0x5C,
+        "enter": 0x0D,
+        "tab": 0x09,
+        "esc": 0x1B,
+        "escape": 0x1B,
+        "space": 0x20,
+        "backspace": 0x08,
+        "delete": 0x2E,
+        "up": 0x26,
+        "down": 0x28,
+        "left": 0x25,
+        "right": 0x27,
+        "ctrl": 0x11,
+        "shift": 0x10,
+        "alt": 0x12
+    }
     if task is None:
-        task = """solve the ques in front of u"""
-    for cycle in range(max_cycles):
+        task = "Solve the question in front of you."
+    action_history = []
+    last_plan = []
+    prev_fingerprint = None
+    last_click_norm = None
+    pending_text_verify = None
+    consecutive_errors = 0
+    rejected_completions = 0
+    recovery_message = ""
+    for cycle in range(1, max_cycles + 1):
         if stop_event is not None and stop_event.is_set():
-            print("Automation stopped by user.")
             _emit("stopped", cycle=cycle, message="Stopped by user.")
-            return {"status": "stopped", "message": "Stopped by user.", "cycles": cycle}
-        print(f"\n--- CYCLE {cycle + 1}/{max_cycles} ---")
-        _emit("cycle_start", cycle=cycle + 1, max_cycles=max_cycles)
-        image_bytes, dimensions = capture_screen(max_width=1280 if provider == "ollama" else None)
-        _emit("screenshot", cycle=cycle + 1, dimensions=dimensions)
+            return {
+                "status": "stopped",
+                "message": "Stopped by user.",
+                "cycles": cycle
+            }
+        print(f"\n--- CYCLE {cycle}/{max_cycles} ---")
+        _emit("cycle_start", cycle=cycle, max_cycles=max_cycles)
+        use_jpeg = live_ask is not None
+        try:
+            image_bytes, dimensions, curr_fingerprint = capture_screen(
+                max_width=1280 if (provider == "ollama" or use_jpeg) else None,
+                last_click_norm=last_click_norm,
+                image_format="JPEG" if use_jpeg else "PNG",
+            )
+        except Exception as exc:
+            _emit("error", cycle=cycle, message=str(exc))
+            return {
+                "status": "failed",
+                "message": f"Screenshot failed: {exc}",
+                "cycles": cycle
+            }
+        change_ratio = _screen_change_ratio(
+            prev_fingerprint,
+            curr_fingerprint
+        )
+        prev_fingerprint = curr_fingerprint
+        if change_ratio is None:
+            screen_note = "Initial screenshot."
+        elif change_ratio < 0.005:
+            screen_note = (
+                f"Minimal screen change ({change_ratio * 100:.2f}%). "
+                "Verify visually whether the previous action succeeded before assuming or advancing."
+            )
+        else:
+            screen_note = (
+                f"Screen changed by {change_ratio * 100:.2f}%. "
+                "Visually verify whether this change actually shows the expected result."
+            )
+        coord_refinement_note = ""
+        if last_click_norm is not None:
+            coord_refinement_note = (
+                f"The RED crosshair on the screenshot marks your PREVIOUS click at normalized ({last_click_norm[0]}, {last_click_norm[1]}). "
+                "If that red marker missed the target (overshot or undershot—especially inside a shorter/small window), "
+                "measure the small offset on the cyan 0-1000 grid and nudge your next bbox closer from that exact point instead of guessing randomly."
+            )
+        text_verify_note = ""
+        if pending_text_verify is not None:
+            text_verify_note = (
+                f"CRITICAL VISUAL VERIFICATION: Last cycle attempted to enter text starting with {pending_text_verify!r}. "
+                "Look DIRECTLY at the target text box/post/message field in the current screenshot. "
+                "Do NOT assume the text was entered! If the field is still empty or missing the text, "
+                "click directly inside the field again (adjusting using the red crosshair if needed) and re-paste/re-type. "
+                "NEVER click Post/Send/Submit/Save until you directly see the text inside the box!"
+            )
+            pending_text_verify = None
+        memory = get_execution_memory(action_history)
         loop_warning = detect_loop_warning(action_history)
         prompt = f"""
 USER_TASK:
 {task}
-
+PREVIOUS_EXECUTION_PLAN:
+{json.dumps(last_plan, ensure_ascii=False)}
 SCREEN_DIMENSIONS:
-{json.dumps(dimensions, indent=4)}
-
-ACTION_HISTORY:
-{json.dumps(action_history[-6:], ensure_ascii=False, indent=2)}
+{json.dumps(dimensions)}
+SCREEN_STATE:
+{screen_note}
+COORDINATE_REFINEMENT:
+{coord_refinement_note}
+VISUAL_VERIFICATION_CHECK:
+{text_verify_note}
+EXECUTION_MEMORY:
+{json.dumps(memory, ensure_ascii=False, default=str)}
+LOOP_WARNING:
 {loop_warning}
-Analyze the attached screenshot and ACTION_HISTORY carefully.
-Break down EVERY word, name, constraint, price limit, time, and detail of USER_TASK into requirements_checklist before choosing your next action.
-Determine which parts of the task are already completed, and if an approach is not working, switch to an alternative way to complete the task.
+RECOVERY_INSTRUCTION:
+{recovery_message}
+RULES:
+1. Preserve the original user task.
+2. NEVER assume an action (click, paste_text, type_text, upload, save) succeeded from ACTION_HISTORY alone—ALWAYS require direct visual proof on the CURRENT screenshot before moving to the next step!
+3. Do NOT click Post, Send, Submit, or Save until you visually confirm the required text/file/recipient/time is ACTUALLY visible inside the form on the current screenshot.
+4. For shorter/small windows, use the red previous-click crosshair to nudge X/Y by a smaller delta if the previous click overshot or undershot.
+5. Opening a related page does not mean the task is completed.
+6. Never repeat a failed action without a changed strategy or adjusted coordinate.
+7. Execute one logical subtask at a time and verify the result on the next screenshot.
+8. If a PDF opens instead of the requested problem page,
+   return to the course and locate the actual problem link.
+9. If the required target is not visible, scroll or inspect
+   another relevant section instead of guessing.
+10. If blocked and no alternative exists, return failed.
+11. Never claim completion based on assumptions.
+12. Return valid JSON using the required response schema.
 """
         try:
-            response = chat_completion(
-                provider=provider,
-                prompt=prompt,
-                model=model,
-                mime_type="image/png",
-                image_bytes=image_bytes,
-                temperature=0.1,
-                max_tokens=4096,
-                json_mode=True,
-                system_prompt=ENHANCE_SYSTEM_PROMPT.replace("__CURRENT_OS__", CURRENT_OS),
-            )
-            result = parse_llm_json(response)
-        except Exception as exc:
-            snippet = repr(response[:200]) if "response" in locals() and isinstance(response, str) else ""
-            print(f"Model response error on cycle {cycle + 1}: {exc} {snippet}. Retrying...")
-            _emit("error", cycle=cycle + 1, message=f"Model response error: {exc}")
-            time.sleep(2)
-            continue
-        print(json.dumps(result, indent=4))
-        _emit("plan", cycle=cycle + 1, result=result)
-        actions = result.get("actions", [])
-        if result.get("completed") is True and not actions:
-            checklist = result.get("requirements_checklist")
-            unsatisfied = [
-                item.get("requirement", str(item))
-                for item in (checklist if isinstance(checklist, list) else [])
-                if not (isinstance(item, dict) and item.get("satisfied") is True)
-            ]
-            if not isinstance(checklist, list) or not checklist or unsatisfied:
-                msg = (
-                    f"Completion rejected: unsatisfied requirements: {unsatisfied}"
-                    if unsatisfied
-                    else "Completion rejected: missing requirements_checklist."
+            if live_ask is not None:
+                response = live_ask(
+                    prompt=prompt,
+                    image_bytes=image_bytes,
+                    mime_type="image/jpeg",
                 )
-                print(msg)
-                _emit("info", cycle=cycle + 1, message=msg)
-                action_history.append({
-                    "cycle": cycle + 1,
-                    "reason": msg,
-                    "executed": [{"function_name": "verify_requirements", "unsatisfied": unsatisfied}],
-                })
-                time.sleep(1)
-                continue
-            if not result.get("verification_evidence"):
-                print("Completion rejected: missing verification_evidence. Continuing to verify on next cycle.")
-                _emit("info", cycle=cycle + 1, message="Completion rejected: missing verification evidence. Verifying on next cycle.")
-                time.sleep(1)
-                continue
-            answer = result.get("verification_evidence")
-            show_answer_box(answer, show_popup=(on_event is None))
-            _emit("completed", cycle=cycle + 1, message=answer, reason=result.get("reason"))
-            return {"status": "completed", "message": answer, "cycles": cycle + 1}
-        if result.get("status") == "failed" or result.get("requires_user_input"):
-            print("Stopped:", result.get("reason"), result.get("user_question"))
-            _emit("stopped", cycle=cycle + 1, message=result.get("reason"), user_question=result.get("user_question"), status=result.get("status"))
-            return {"status": result.get("status", "stopped"), "message": result.get("reason"), "user_question": result.get("user_question"), "cycles": cycle + 1}
-        if not actions:
-            print("Screen loading / no actions yet. Waiting 2s and re-checking on next cycle...")
-            _emit("waiting", cycle=cycle + 1, message=result.get("reason") or "Waiting for screen to finish loading...")
-            time.sleep(2)
-            action_history.append({
-                "cycle": cycle + 1,
-                "reason": result.get("reason"),
-                "executed": [{"function_name": "wait", "params": {"seconds": 2}}],
-            })
+            else:
+                response = chat_completion(
+                    provider=provider,
+                    prompt=prompt,
+                    model=model,
+                    mime_type="image/png",
+                    image_bytes=image_bytes,
+                    temperature=0.0,
+                    max_tokens=4096,
+                    json_mode=True,
+                    system_prompt=system_prompt_text,
+                )
+            result = parse_llm_json(response)
+            if not isinstance(result, dict):
+                raise ValueError("Model response must be a JSON object.")
+            consecutive_errors = 0
+        except Exception as exc:
+            consecutive_errors += 1
+            print(f"Model response error: {exc}")
+            _emit("error", cycle=cycle, message=str(exc))
+            if consecutive_errors >= 3:
+                return {
+                    "status": "failed",
+                    "message": f"Repeated model errors: {exc}",
+                    "cycles": cycle
+                }
+            time.sleep(1)
             continue
+        finally:
+            image_bytes = None
+            _cleanup_temp_screenshots()
+        print(json.dumps(result, indent=4, ensure_ascii=False))
+        plan = result.get("execution_plan")
+        if isinstance(plan, list) and plan:
+            last_plan = plan
+        _emit("plan", cycle=cycle, result=result)
+        actions = result.get("actions", [])
+        if not isinstance(actions, list):
+            actions = []
+        if result.get("requires_user_input") is True:
+            _emit(
+                "stopped",
+                cycle=cycle,
+                message=result.get("reason"),
+                user_question=result.get("user_question")
+            )
+            return {
+                "status": "stopped",
+                "message": result.get("reason"),
+                "user_question": result.get("user_question"),
+                "cycles": cycle
+            }
+        if result.get("status") == "failed":
+            return {
+                "status": "failed",
+                "message": result.get("reason"),
+                "cycles": cycle
+            }
+        if result.get("completed") is True:
+            valid, evidence = validate_completion(result)
+            if valid:
+                show_answer_box(
+                    evidence,
+                    show_popup=(on_event is None)
+                )
+                _emit(
+                    "completed",
+                    cycle=cycle,
+                    message=evidence
+                )
+                return {
+                    "status": "completed",
+                    "message": evidence,
+                    "cycles": cycle
+                }
+            rejected_completions += 1
+            recovery_message = (
+                f"Completion rejected: {evidence}. "
+                "Verify the actual task requirements."
+            )
+            print(recovery_message)
+            action_history.append({
+                "cycle": cycle,
+                "failed": True,
+                "reason": recovery_message
+            })
+            _emit("info", cycle=cycle, message=recovery_message)
+            if rejected_completions >= 4:
+                return {
+                    "status": "failed",
+                    "message": "Repeated invalid completion attempts.",
+                    "cycles": cycle
+                }
+            continue
+        if not actions:
+            print("Waiting for screen.")
+            _emit("waiting", cycle=cycle, message=result.get("reason"))
+            action_history.append({
+                "cycle": cycle,
+                "reason": result.get("reason"),
+                "executed": [],
+                "failed": False
+            })
+            time.sleep(2)
+            continue
+        signature = get_action_signature(actions)
+        if detect_repeated_action(signature, action_history):
+            recovery_message = (
+                "LOOP DETECTED: The same action has been attempted "
+                "multiple times. Do not repeat it. Inspect the current "
+                "screen and choose a different strategy."
+            )
+            print(recovery_message)
+            action_history.append({
+                "cycle": cycle,
+                "loop_detected": True,
+                "reason": recovery_message,
+                "signature": signature,
+                "executed": []
+            })
+            _emit("info", cycle=cycle, message=recovery_message)
+            continue
+        recovery_message = ""
         executed_actions = []
+        failed = False
         for idx, action in enumerate(actions):
             if stop_event is not None and stop_event.is_set():
-                print("Automation stopped by user.")
-                _emit("stopped", cycle=cycle + 1, message="Stopped by user.")
-                return {"status": "stopped", "message": "Stopped by user.", "cycles": cycle + 1}
+                return {
+                    "status": "stopped",
+                    "message": "Stopped by user.",
+                    "cycles": cycle
+                }
+            if not isinstance(action, dict):
+                failed = True
+                break
             function_name = action.get("function_name")
             function = AVAILABLE_ACTIONS.get(function_name)
             if function is None:
-                print(f"Skipping unknown action: {function_name}")
-                executed_actions.append({"function_name": function_name, "error": f"Unknown action: {function_name}"})
-                continue
+                failed = True
+                executed_actions.append({
+                    "function_name": function_name,
+                    "error": "Unknown action"
+                })
+                break
             try:
                 params = resolve_action_coordinates(action, dimensions)
                 params = normalize_action_params(function_name, params)
-                resolved_action = {"function_name": function_name, "params": params}
+                resolved_action = {
+                    "function_name": function_name,
+                    "params": params
+                }
                 if function_name == "type_text":
                     txt = params.get("text", "")
-                    if "\n" in txt or any(tok in txt for tok in ("def ", "import ", "sys.stdin", "input()", "print(")):
-                        raise ValueError("Typing code with type_text is forbidden! Use copy_to_clipboard + Alt+Space + click Paste.")
-                if function_name == "paste_text" and ("110.172.151.102" in task or "110.172.151.102" in (result.get("reason") or "")):
-                    raise ValueError("Ctrl+V (paste_text) is blocked on 110.172.151.102! Use copy_to_clipboard + press_keys ['alt', 'space'] + click Paste.")
+                    if "\n" in txt or any(
+                        token in txt for token in (
+                            "def ", "import ", "sys.stdin",
+                            "input()", "print("
+                        )
+                    ):
+                        raise ValueError(
+                            "Use copy_to_clipboard for code."
+                        )
                 if function_name == "press_key":
                     key = params["key"]
                     if isinstance(key, str):
                         lowered = key.lower()
                         if lowered in KEY_MAP:
-                            params["key"] = KEY_MAP[lowered]
+                            key = KEY_MAP[lowered]
                         elif key.isdigit():
-                            params["key"] = int(key)
+                            key = int(key)
                         elif len(key) == 1:
-                            params["key"] = ord(key.upper())
+                            key = ord(key.upper())
                         else:
-                            params["key"] = None
-                    if params["key"] is None:
-                        raise ValueError(f"Unknown key: {key}")
+                            raise ValueError(f"Unknown key: {key}")
+                    params["key"] = key
                 if function_name == "press_keys":
-                    raw_keys = params["keys"]
-                    key_set = {str(k).lower() for k in raw_keys}
-                    is_allowed_shortcut = key_set in ({"alt", "space"}, {"18", "32"}, {"ctrl", "a"}, {"17", "65"})
-                    no_ui_reason = (action.get("no_ui_option_reason") or "").strip()
-                    if not is_allowed_shortcut and not no_ui_reason:
-                        raise ValueError(
-                            "Prefer clicking a visible UI button/icon/tab/menu instead of press_keys! "
-                            "If truly no UI option exists on screen, include 'no_ui_option_reason' in this action."
-                        )
-                    if any(isinstance(k, str) and k.lower() not in KEY_MAP and not k.isdigit() and len(k) > 1 for k in raw_keys):
-                        for item in raw_keys:
-                            if isinstance(item, str) and item.lower() not in KEY_MAP and not item.isdigit() and len(item) > 1:
-                                type_text(item)
-                            else:
-                                vk = KEY_MAP.get(item.lower(), int(item) if str(item).isdigit() else ord(item.upper())) if isinstance(item, str) else item
-                                press_key(vk)
-                                
-                    else:
-                        keys = [
-                            KEY_MAP.get(k.lower(), int(k) if str(k).isdigit() else (ord(k.upper()) if len(k) == 1 else None)) if isinstance(k, str) else k
-                            for k in raw_keys
-     
-     
-                           ]
-                        if any(k is None for k in keys):
-                            raise ValueError(f"Unknown key in: {raw_keys}")
-                        function(*keys)
+                    keys = []
+                    for key in params["keys"]:
+                        if isinstance(key, int):
+                            keys.append(key)
+                        elif key.lower() in KEY_MAP:
+                            keys.append(KEY_MAP[key.lower()])
+                        elif key.isdigit():
+                            keys.append(int(key))
+                        elif len(key) == 1:
+                            keys.append(ord(key.upper()))
+                        else:
+                            raise ValueError(f"Unknown key: {key}")
+                    function(*keys)
                 else:
                     action_result = function(**params)
-                    if function_name == "serper_search" and isinstance(action_result, dict):
-                        compact = [
-                            {
-                                "title": r.get("title", "")[:80],
-                                "link": r.get("link", ""),
-                                "snippet": r.get("snippet", "")[:140],
-                            }
-                            for r in action_result.get("results", [])[:5]
-                        ]
-                        resolved_action["result"] = {"query": action_result.get("query", ""), "results": compact}
+                    if function_name == "serper_search":
+                        resolved_action["result"] = action_result
                 executed_actions.append(resolved_action)
+                if function_name in ("click", "left_click", "right_click", "move_cursor") and "x" in params and "y" in params:
+                    sw = max(1, dimensions["screen_width"])
+                    sh = max(1, dimensions["screen_height"])
+                    last_click_norm = (
+                        round((params["x"] / sw) * 1000),
+                        round((params["y"] / sh) * 1000),
+                    )
+                if function_name in ("paste_text", "type_text"):
+                    pending_text_verify = (params.get("text") or "")[:60]
+                _emit(
+                    "action",
+                    cycle=cycle,
+                    action=resolved_action
+                )
                 if function_name == "copy_to_clipboard":
                     has_alt_space = any(
                         a.get("function_name") == "press_keys"
-                        and {str(k).lower() for k in (a.get("params", {}).get("keys") or a.get("params", {}).get("key") or [])} >= {"alt", "space"}
+                        and {
+                            str(k).lower()
+                            for k in a.get("params", {}).get("keys", [])
+                        } >= {"alt", "space"}
                         for a in actions[idx + 1:]
-                   )
+                    )
                     if not has_alt_space:
                         time.sleep(0.2)
                         press_keys(0x12, 0x20)
-                        print("Auto-pressed Alt+Space after copy_to_clipboard.")
-                        executed_actions.append({"function_name": "press_keys", "params": {"keys": [0x12, 0x20]}})
+                        executed_actions.append({
+                            "function_name": "press_keys",
+                            "params": {"keys": [0x12, 0x20]}
+                        })
+                time.sleep(1)
             except Exception as exc:
-                print(f"Action error ({function_name}): {exc}")
-                executed_actions.append({"function_name": function_name, "error": str(exc)})
-                _emit("action_error", cycle=cycle + 1, function_name=function_name, error=str(exc))
-            else:
-                _emit("action", cycle=cycle + 1, action=executed_actions[-1])
-            time.sleep(1)
+                failed = True
+                print(f"Action failed: {function_name}: {exc}")
+                executed_actions.append({
+                    "function_name": function_name,
+                    "error": str(exc)
+                })
+                _emit(
+                    "action_error",
+                    cycle=cycle,
+                    function_name=function_name,
+                    error=str(exc)
+                )
+                recovery_message = (
+                    f"Previous action {function_name} failed: {exc}. "
+                    "Remaining actions were cancelled. "
+                    "Inspect the new screenshot before retrying."
+                )
+                break
         action_history.append({
-            "cycle": cycle + 1,
+            "cycle": cycle,
+            "current_step": result.get("current_step"),
             "reason": result.get("reason"),
+            "signature": signature,
             "executed": executed_actions,
+            "failed": failed,
+            "screen_change": change_ratio
         })
-    else:
-        print(f"Maximum {max_cycles} cycles reached.")
-        _emit("stopped", cycle=max_cycles, message=f"Maximum {max_cycles} cycles reached.")
-        return {"status": "max_cycles", "message": f"Maximum {max_cycles} cycles reached.", "cycles": max_cycles}
-
-
+    _emit(
+        "stopped",
+        cycle=max_cycles,
+        message="Maximum cycles reached."
+    )
+    return {
+        "status": "max_cycles",
+        "message": "Maximum cycles reached.",
+        "cycles": max_cycles
+    }
 if __name__ == "__main__":
     automation()

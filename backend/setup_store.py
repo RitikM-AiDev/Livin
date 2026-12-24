@@ -2,7 +2,7 @@ import json
 import time
 from pathlib import Path
 
-APP_DATA_DIR = Path(__file__).resolve().parent / ".livin_data"
+APP_DATA_DIR = Path(__file__).resolve().parent.parent / ".livin_data"
 CONFIG_FILE = APP_DATA_DIR / "config.json"
 PERMISSION_FILE = APP_DATA_DIR / "screen_permission.json"
 

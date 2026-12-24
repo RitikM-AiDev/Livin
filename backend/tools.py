@@ -75,6 +75,8 @@ if IS_WINDOWS:
     user32.GetSystemMetrics.restype = ctypes.c_int
     user32.VkKeyScanW.argtypes = [wintypes.WCHAR]
     user32.VkKeyScanW.restype = ctypes.c_short
+    user32.MapVirtualKeyW.argtypes = [wintypes.UINT, wintypes.UINT]
+    user32.MapVirtualKeyW.restype = wintypes.UINT
     user32.OpenClipboard.argtypes = [wintypes.HWND]
     user32.OpenClipboard.restype = wintypes.BOOL
     user32.EmptyClipboard.argtypes = []
@@ -150,19 +152,33 @@ if IS_WINDOWS:
             finally:
                 user32.keybd_event(key, 0, 0x0002, 0)
 
-    def type_text(text: str, interval: float = 0.025):
+    def _send_vk(vk: int, keyup: bool = False):
+        scan = user32.MapVirtualKeyW(vk, 0)
+        flags = 0x0002 if keyup else 0
+        inp = INPUT(type=1, ki=KEYBDINPUT(vk, scan, flags, 0, 0))
+        if user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT)) != 1:
+            error = ctypes.get_last_error()
+            raise RuntimeError(f"SendInput failed for vk={vk}: error={error}")
+
+    def type_text(text: str, interval: float = 0.03):
         with mouse_lock:
             for char in text:
                 if char == "\n":
-                    press_key(0x0D, delay=0.02)
+                    _send_vk(0x0D, keyup=False)
+                    time.sleep(0.01)
+                    _send_vk(0x0D, keyup=True)
                     time.sleep(interval)
                     continue
                 if char == "\t":
-                    press_key(0x09, delay=0.02)
+                    _send_vk(0x09, keyup=False)
+                    time.sleep(0.01)
+                    _send_vk(0x09, keyup=True)
                     time.sleep(interval)
                     continue
                 if char == " ":
-                    press_key(0x20, delay=0.02)
+                    _send_vk(0x20, keyup=False)
+                    time.sleep(0.01)
+                    _send_vk(0x20, keyup=True)
                     time.sleep(interval)
                     continue
                 if char == "\r":
@@ -172,26 +188,32 @@ if IS_WINDOWS:
                     raise ValueError("Characters outside the BMP are not supported")
 
                 vk_res = user32.VkKeyScanW(char)
-                vk = vk_res & 0xFF
-                shift_state = (vk_res >> 8) & 0xFF
-                if vk_res != -1 and shift_state in (0, 1):
-                    if shift_state == 1:
-                        user32.keybd_event(0x10, 0, 0, 0)
-                    user32.keybd_event(vk, 0, 0, 0)
-                    time.sleep(0.01)
-                    user32.keybd_event(vk, 0, 0x0002, 0)
-                    if shift_state == 1:
-                        user32.keybd_event(0x10, 0, 0x0002, 0)
-                    time.sleep(interval)
-                    continue
+                if vk_res != -1:
+                    vk = vk_res & 0xFF
+                    shift_state = (vk_res >> 8) & 0xFF
+                    # Only use VK path when no AltGr/Ctrl modifier is required
+                    if shift_state in (0, 1):
+                        if shift_state == 1:
+                            _send_vk(0x10, keyup=False)
+                            time.sleep(0.008)
+                        try:
+                            _send_vk(vk, keyup=False)
+                            time.sleep(0.012)
+                            _send_vk(vk, keyup=True)
+                        finally:
+                            if shift_state == 1:
+                                time.sleep(0.008)
+                                _send_vk(0x10, keyup=True)
+                        time.sleep(interval)
+                        continue
 
-                down = (INPUT * 1)(INPUT(type=1, ki=KEYBDINPUT(0, code, 0x0004, 0, 0)))
-                up = (INPUT * 1)(INPUT(type=1, ki=KEYBDINPUT(0, code, 0x0006, 0, 0)))
-                if user32.SendInput(1, down, ctypes.sizeof(INPUT)) != 1:
+                down = INPUT(type=1, ki=KEYBDINPUT(0, code, 0x0004, 0, 0))
+                up = INPUT(type=1, ki=KEYBDINPUT(0, code, 0x0006, 0, 0))
+                if user32.SendInput(1, ctypes.byref(down), ctypes.sizeof(INPUT)) != 1:
                     error = ctypes.get_last_error()
                     raise RuntimeError(f"SendInput keydown failed: error={error}")
-                time.sleep(0.005)
-                if user32.SendInput(1, up, ctypes.sizeof(INPUT)) != 1:
+                time.sleep(0.008)
+                if user32.SendInput(1, ctypes.byref(up), ctypes.sizeof(INPUT)) != 1:
                     error = ctypes.get_last_error()
                     raise RuntimeError(f"SendInput keyup failed: error={error}")
                 time.sleep(interval)
@@ -235,17 +257,21 @@ if IS_WINDOWS:
             ),
         )
         user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
-
-    def drag(start_x: int, start_y: int, end_x: int, end_y: int, duration: float = 1.0):
+    def drag(start_x: int, start_y: int, end_x: int, end_y: int, duration: float = 0.4, click_first: bool = True):
         if duration <= 0:
             raise ValueError("Duration must be positive")
         width, height = get_screen_size()
         if not (0 <= start_x < width and 0 <= start_y < height and 0 <= end_x < width and 0 <= end_y < height):
             raise ValueError("Coordinates outside screen")
-        steps = max(1, int(duration * 60))
+        steps = max(2, int(duration * 60))
         with mouse_lock:
             _send_mouse_input(start_x, start_y, 0x0001)
-            time.sleep(0.08)
+            time.sleep(0.02)
+            if click_first:
+                _send_mouse_input(start_x, start_y, 0x0002)
+                time.sleep(0.01)
+                _send_mouse_input(start_x, start_y, 0x0004)
+                time.sleep(0.04)
             _send_mouse_input(start_x, start_y, 0x0002)
             try:
                 for i in range(1, steps + 1):
@@ -254,7 +280,6 @@ if IS_WINDOWS:
                     _send_mouse_input(x, y, 0x0001)
                     time.sleep(duration / steps)
             finally:
-                time.sleep(0.03)
                 _send_mouse_input(end_x, end_y, 0x0004)
 
     def paint_tool(points: list = None, start_x: int = None, start_y: int = None, end_x: int = None, end_y: int = None, duration: float = None):
@@ -405,7 +430,7 @@ else:
     def set_clipboard_text(text: str):
         pyperclip.copy(text)
 
-    def drag(start_x: int, start_y: int, end_x: int, end_y: int, duration: float = 1.0):
+    def drag(start_x: int, start_y: int, end_x: int, end_y: int, duration: float = 0.8, click_first: bool = True):
         if duration <= 0:
             raise ValueError("Duration must be positive")
         width, height = get_screen_size()
@@ -413,7 +438,17 @@ else:
             raise ValueError("Coordinates outside screen")
         with mouse_lock:
             pyautogui.moveTo(start_x, start_y)
-            pyautogui.dragTo(end_x, end_y, duration=duration, button="left")
+            time.sleep(0.06)
+            if click_first:
+                pyautogui.click(start_x, start_y, button="left")
+                time.sleep(0.04)
+            pyautogui.mouseDown(start_x, start_y, button="left")
+            time.sleep(0.04)
+            try:
+                pyautogui.moveTo(end_x, end_y, duration=duration)
+            finally:
+                time.sleep(0.05)
+                pyautogui.mouseUp(end_x, end_y, button="left")
 
     def paint_tool(points: list = None, start_x: int = None, start_y: int = None, end_x: int = None, end_y: int = None, duration: float = None):
         """Double-tap-and-drag fallback for Linux using PyAutoGUI."""
@@ -480,6 +515,20 @@ def reveal_taskbar(wait_seconds: float = 0.4):
     return (width // 2, height - 1)
 
 
+def maximize_active_window():
+    """Maximize/expand the currently active foreground window so all UI controls are fully visible."""
+    if IS_WINDOWS:
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            raise RuntimeError("No active foreground window found")
+        user32.ShowWindow(hwnd, 3)  # SW_MAXIMIZE
+        time.sleep(0.25)
+        return {"maximized": True, "hwnd": int(hwnd)}
+    press_keys(0x12, 0x79)  # Alt+F10 on most Linux desktops
+    time.sleep(0.25)
+    return {"maximized": True}
+
+
 def paste_text(text: str, replace: bool = False):
     with mouse_lock:
         set_clipboard_text(text)
@@ -491,6 +540,389 @@ def paste_text(text: str, replace: bool = False):
             time.sleep(0.05)
         press_keys(0x11, 0x56)
         time.sleep(0.1)
+
+if IS_WINDOWS:
+    import struct
+    import zlib
+    import base64
+    gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+    class BITMAPINFOHEADER(ctypes.Structure):
+        _fields_ = [
+            ("biSize", wintypes.DWORD),
+            ("biWidth", wintypes.LONG),
+            ("biHeight", wintypes.LONG),
+            ("biPlanes", wintypes.WORD),
+            ("biBitCount", wintypes.WORD),
+            ("biCompression", wintypes.DWORD),
+            ("biSizeImage", wintypes.DWORD),
+            ("biXPelsPerMeter", wintypes.LONG),
+            ("biYPelsPerMeter", wintypes.LONG),
+            ("biClrUsed", wintypes.DWORD),
+            ("biClrImportant", wintypes.DWORD)
+        ]
+    class BITMAPINFO(ctypes.Structure):
+        _fields_ = [
+            ("bmiHeader", BITMAPINFOHEADER),
+            ("bmiColors", wintypes.DWORD * 1)
+        ]
+    HDC = wintypes.HANDLE
+    HBITMAP = wintypes.HANDLE
+    HGDIOBJ = wintypes.HANDLE
+    user32.GetDC.argtypes = [wintypes.HWND]
+    user32.GetDC.restype = HDC
+    user32.ReleaseDC.argtypes = [wintypes.HWND,HDC]
+    user32.ReleaseDC.restype = ctypes.c_int
+    gdi32.CreateCompatibleDC.argtypes = [HDC]
+    gdi32.CreateCompatibleDC.restype = HDC
+    gdi32.CreateDIBSection.argtypes = [
+        HDC,ctypes.POINTER(BITMAPINFO),
+        wintypes.UINT,ctypes.POINTER(ctypes.c_void_p),
+        wintypes.HANDLE,wintypes.DWORD
+    ]
+    gdi32.CreateDIBSection.restype = HBITMAP
+    gdi32.SelectObject.argtypes = [HDC,HGDIOBJ]
+    gdi32.SelectObject.restype = HGDIOBJ
+    gdi32.BitBlt.argtypes = [
+        HDC,ctypes.c_int,ctypes.c_int,
+        ctypes.c_int,ctypes.c_int,
+        HDC,ctypes.c_int,ctypes.c_int,
+        wintypes.DWORD
+    ]
+    gdi32.BitBlt.restype = wintypes.BOOL
+    gdi32.GdiFlush.argtypes = []
+    gdi32.GdiFlush.restype = wintypes.BOOL
+    gdi32.DeleteObject.argtypes = [HGDIOBJ]
+    gdi32.DeleteObject.restype = wintypes.BOOL
+    gdi32.DeleteDC.argtypes = [HDC]
+    gdi32.DeleteDC.restype = wintypes.BOOL
+    def _png_chunk(kind,data):
+        return (
+            struct.pack(">I",len(data))
+            + kind
+            + data
+            + struct.pack(">I",zlib.crc32(kind+data)&0xFFFFFFFF)
+        )
+    def _bgra_to_png(pixels,width,height):
+        stride = width*4
+        raw = bytearray()
+        for y in range(height):
+            row = pixels[y*stride:(y+1)*stride]
+            rgb = bytearray(width*3)
+            rgb[0::3] = row[2::4]
+            rgb[1::3] = row[1::4]
+            rgb[2::3] = row[0::4]
+            raw.append(0)
+            raw.extend(rgb)
+        header = struct.pack(">IIBBBBB",width,height,8,2,0,0,0)
+        return (
+            b"\x89PNG\r\n\x1a\n"
+            + _png_chunk(b"IHDR",header)
+            + _png_chunk(b"IDAT",zlib.compress(raw,1))
+            + _png_chunk(b"IEND",b"")
+        )
+    def screenshot(region=None,save_path=None):
+        sw,sh = get_screen_size()
+        if region is None:
+            x,y,w,h = 0,0,sw,sh
+        else:
+            x,y,w,h = region
+        if not all(isinstance(v,int) for v in (x,y,w,h)):
+            raise TypeError("Region values must be integers")
+        if w<=0 or h<=0:
+            raise ValueError("Invalid screenshot size")
+        if x<0 or y<0 or x+w>sw or y+h>sh:
+            raise ValueError("Region outside screen")
+        screen_dc = None
+        memory_dc = None
+        bitmap = None
+        old_object = None
+        try:
+            screen_dc = user32.GetDC(None)
+            if not screen_dc:
+                raise RuntimeError("GetDC failed")
+            memory_dc = gdi32.CreateCompatibleDC(screen_dc)
+            if not memory_dc:
+                raise RuntimeError("CreateCompatibleDC failed")
+            info = BITMAPINFO()
+            info.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+            info.bmiHeader.biWidth = w
+            info.bmiHeader.biHeight = -h
+            info.bmiHeader.biPlanes = 1
+            info.bmiHeader.biBitCount = 32
+            info.bmiHeader.biCompression = 0
+            bits = ctypes.c_void_p()
+            bitmap = gdi32.CreateDIBSection(
+                screen_dc,ctypes.byref(info),
+                0,ctypes.byref(bits),None,0
+            )
+            if not bitmap or not bits.value:
+                raise RuntimeError("CreateDIBSection failed")
+            old_object = gdi32.SelectObject(memory_dc,bitmap)
+            if not old_object or old_object==ctypes.c_void_p(-1).value:
+                old_object = None
+                raise RuntimeError("SelectObject failed")
+            success = gdi32.BitBlt(
+                memory_dc,0,0,w,h,
+                screen_dc,x,y,0x00CC0020|0x40000000
+            )
+            if not success:
+                raise RuntimeError("BitBlt failed")
+            gdi32.GdiFlush()
+            pixels = ctypes.string_at(bits,w*h*4)
+        finally:
+            if old_object:
+                gdi32.SelectObject(memory_dc,old_object)
+            if bitmap:
+                gdi32.DeleteObject(bitmap)
+            if memory_dc:
+                gdi32.DeleteDC(memory_dc)
+            if screen_dc:
+                user32.ReleaseDC(None,screen_dc)
+        image = _bgra_to_png(pixels,w,h)
+        if save_path:
+            with open(save_path,"wb") as file:
+                file.write(image)
+        return image
+    def screenshot_base64(region=None):
+        image = screenshot(region)
+        return base64.b64encode(image).decode("utf-8")
+    def screenshot_region(x1,y1,x2,y2,save_path=None):
+        return screenshot(
+            region=(x1,y1,x2-x1,y2-y1),
+            save_path=save_path
+        )
+    def crop_to_screen(x,y,region):
+        left,top,width,height = region
+        return left+x,top+y
+else:
+    def screenshot(region=None, save_path=None):
+        import io
+        sw, sh = get_screen_size()
+        if region is None:
+            img = pyautogui.screenshot()
+        else:
+            x, y, w, h = region
+            if not all(isinstance(v, int) for v in (x, y, w, h)):
+                raise TypeError("Region values must be integers")
+            if w <= 0 or h <= 0:
+                raise ValueError("Invalid screenshot size")
+            if x < 0 or y < 0 or x + w > sw or y + h > sh:
+                raise ValueError("Region outside screen")
+            img = pyautogui.screenshot(region=(x, y, w, h))
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        data = buf.getvalue()
+        if save_path:
+            with open(save_path, "wb") as file:
+                file.write(data)
+        return data
+
+    def screenshot_region(x1, y1, x2, y2, save_path=None):
+        return screenshot(region=(int(x1), int(y1), int(x2 - x1), int(y2 - y1)), save_path=save_path)
+
+    def crop_to_screen(x, y, region):
+        left, top, width, height = region
+        return left + x, top + y
+def _resolve_capture_region(region=None) -> tuple[int, int, int, int]:
+    sw, sh = get_screen_size()
+    if region is None:
+        return (0, 0, sw, sh)
+    x, y, w, h = region
+    if not all(isinstance(v, int) for v in (x, y, w, h)):
+        raise TypeError("Region values must be integers")
+    if w <= 0 or h <= 0:
+        raise ValueError("Invalid capture size")
+    if x < 0 or y < 0 or x + w > sw or y + h > sh:
+        raise ValueError("Region outside screen")
+    return (x, y, w, h)
+
+
+_recorder_lock = threading.RLock()
+_recorder_state: dict = {"active": False, "stop_event": None, "thread": None, "path": None, "region": None, "frames": 0, "error": None}
+
+
+def start_screen_recording(region=None, save_path: str = "recording.mp4", fps: int = 15, duration: float | None = None) -> dict:
+    """Record full screen or a cropped region using Win32 GDI (Windows) or PyAutoGUI (Linux), encoded via ffmpeg."""
+    import shutil
+    import subprocess
+
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("ffmpeg is required for screen recording but was not found on PATH")
+
+    x, y, w, h = _resolve_capture_region(region)
+    fps = max(1, min(60, int(fps)))
+    out_path = str(save_path)
+
+    with _recorder_lock:
+        if _recorder_state["active"]:
+            return {
+                "success": True,
+                "already_recording": True,
+                "path": _recorder_state["path"],
+                "region": list(_recorder_state["region"]),
+            }
+
+        stop_event = threading.Event()
+        pix_fmt = "bgra" if IS_WINDOWS else "rgb24"
+        cmd = [
+            ffmpeg,
+            "-y",
+            "-loglevel", "error",
+            "-f", "rawvideo",
+            "-vcodec", "rawvideo",
+            "-pix_fmt", pix_fmt,
+            "-s", f"{w}x{h}",
+            "-r", str(fps),
+            "-i", "-",
+            "-c:v", "libx264",
+            "-preset", "ultrafast",
+            "-pix_fmt", "yuv420p",
+            "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+            out_path,
+        ]
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+
+        _recorder_state.update({
+            "active": True,
+            "stop_event": stop_event,
+            "thread": None,
+            "path": out_path,
+            "region": (x, y, w, h),
+            "frames": 0,
+            "error": None,
+            "proc": proc,
+        })
+
+    def _record_loop():
+        frame_interval = 1.0 / fps
+        deadline = (time.monotonic() + float(duration)) if duration and float(duration) > 0 else None
+        screen_dc = None
+        memory_dc = None
+        bitmap = None
+        old_object = None
+        bits = None
+        try:
+            if IS_WINDOWS:
+                screen_dc = user32.GetDC(None)
+                if not screen_dc:
+                    raise RuntimeError("GetDC failed")
+                memory_dc = gdi32.CreateCompatibleDC(screen_dc)
+                if not memory_dc:
+                    raise RuntimeError("CreateCompatibleDC failed")
+                info = BITMAPINFO()
+                info.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+                info.bmiHeader.biWidth = w
+                info.bmiHeader.biHeight = -h
+                info.bmiHeader.biPlanes = 1
+                info.bmiHeader.biBitCount = 32
+                info.bmiHeader.biCompression = 0
+                bits = ctypes.c_void_p()
+                bitmap = gdi32.CreateDIBSection(
+                    screen_dc, ctypes.byref(info), 0, ctypes.byref(bits), None, 0
+                )
+                if not bitmap or not bits.value:
+                    raise RuntimeError("CreateDIBSection failed")
+                old_object = gdi32.SelectObject(memory_dc, bitmap)
+                if not old_object or old_object == ctypes.c_void_p(-1).value:
+                    old_object = None
+                    raise RuntimeError("SelectObject failed")
+
+            frame_size = w * h * 4
+            while not stop_event.is_set():
+                if deadline is not None and time.monotonic() >= deadline:
+                    break
+                t0 = time.monotonic()
+                if IS_WINDOWS:
+                    ok = gdi32.BitBlt(memory_dc, 0, 0, w, h, screen_dc, x, y, 0x00CC0020 | 0x40000000)
+                    if not ok:
+                        raise RuntimeError("BitBlt failed during recording")
+                    gdi32.GdiFlush()
+                    raw_frame = ctypes.string_at(bits, frame_size)
+                else:
+                    img = pyautogui.screenshot(region=(x, y, w, h)).convert("RGB")
+                    raw_frame = img.tobytes()
+
+                if proc.stdin:
+                    proc.stdin.write(raw_frame)
+                _recorder_state["frames"] += 1
+
+                sleep_for = frame_interval - (time.monotonic() - t0)
+                if sleep_for > 0:
+                    stop_event.wait(sleep_for)
+        except Exception as exc:
+            _recorder_state["error"] = str(exc)
+        finally:
+            if IS_WINDOWS:
+                if old_object:
+                    gdi32.SelectObject(memory_dc, old_object)
+                if bitmap:
+                    gdi32.DeleteObject(bitmap)
+                if memory_dc:
+                    gdi32.DeleteDC(memory_dc)
+                if screen_dc:
+                    user32.ReleaseDC(None, screen_dc)
+            try:
+                if proc.stdin:
+                    proc.stdin.close()
+            except Exception:
+                pass
+            proc.wait(timeout=15)
+            with _recorder_lock:
+                _recorder_state["active"] = False
+
+    thread = threading.Thread(target=_record_loop, daemon=True)
+    with _recorder_lock:
+        _recorder_state["thread"] = thread
+    thread.start()
+
+    if duration and float(duration) > 0:
+        thread.join(timeout=float(duration) + 20)
+        return {
+            "success": _recorder_state["error"] is None,
+            "path": out_path,
+            "region": [x, y, w, h],
+            "fps": fps,
+            "duration": float(duration),
+            "frames": _recorder_state["frames"],
+            "error": _recorder_state["error"],
+        }
+
+    return {
+        "success": True,
+        "recording": True,
+        "path": out_path,
+        "region": [x, y, w, h],
+        "fps": fps,
+    }
+
+
+def stop_screen_recording() -> dict:
+    """Stop the active Win32 GDI screen recording and finalize the MP4 file."""
+    with _recorder_lock:
+        stop_event = _recorder_state.get("stop_event")
+        thread = _recorder_state.get("thread")
+        out_path = _recorder_state.get("path")
+        region = _recorder_state.get("region")
+        if stop_event is None or thread is None:
+            return {"success": False, "error": "No active screen recording"}
+        stop_event.set()
+
+    thread.join(timeout=20)
+    with _recorder_lock:
+        frames = _recorder_state.get("frames", 0)
+        error = _recorder_state.get("error")
+        _recorder_state["active"] = False
+        _recorder_state["stop_event"] = None
+        _recorder_state["thread"] = None
+    return {
+        "success": error is None,
+        "recording": False,
+        "path": out_path,
+        "region": list(region) if region else None,
+        "frames": frames,
+        "error": error,
+    }
 
 
 def serper_search(query: str, num: int = 5) -> dict:

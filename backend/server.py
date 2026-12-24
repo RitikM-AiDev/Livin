@@ -1,6 +1,8 @@
 import json
 import os
 import queue
+import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -22,12 +24,19 @@ from setup_store import (
 )
 
 BASE_DIR = Path(__file__).resolve().parent
+PROJECT_ROOT = BASE_DIR.parent
 HISTORY_FILE = BASE_DIR / "chat_history.json"
 SCREENSHOT_FILE = BASE_DIR / "screenshot.png"
+TELEGRAM_CANDIDATES = (
+    PROJECT_ROOT / "telegram" / "telegram_bot.py",
+    PROJECT_ROOT / "telegram" / "telegram.py",
+    PROJECT_ROOT / "telegram.py",
+)
 PORT = int(os.getenv("LIVIN_PORT", "8000"))
 
 history_lock = threading.RLock()
 runs_lock = threading.RLock()
+desktop_run_lock = threading.Lock()
 active_runs: dict[str, dict] = {}
 
 
@@ -150,6 +159,10 @@ def _start_automation_run(
         "startedAt": _now_iso(),
     }
     with runs_lock:
+        for existing_id, existing in active_runs.items():
+            if existing.get("status") == "running" and not existing["stopEvent"].is_set():
+                existing["stopEvent"].set()
+                print(f"[Server] Stopping previous active run {existing_id} before starting {run_id}.")
         active_runs[run_id] = run
 
     def on_event(event: dict):
@@ -207,14 +220,25 @@ def _start_automation_run(
 
     def worker():
         try:
-            outcome = llm_.automation(
-                provider=provider,
-                model=model or None,
-                max_cycles=max_cycles,
-                task=task,
-                on_event=on_event,
-                stop_event=stop_event,
-            )
+            with desktop_run_lock:
+                if stop_event.is_set():
+                    with runs_lock:
+                        run["status"] = "stopped"
+                    _push_run_event(run, {
+                        "type": "done",
+                        "status": "stopped",
+                        "message": "Cancelled by a newer task.",
+                        "timestamp": _now_iso(),
+                    })
+                    return
+                outcome = llm_.automation(
+                    provider=provider,
+                    model=model or None,
+                    max_cycles=max_cycles,
+                    task=task,
+                    on_event=on_event,
+                    stop_event=stop_event,
+                )
             final_status = (outcome or {}).get("status", "completed")
             final_msg = (outcome or {}).get("message", "")
             with runs_lock:
@@ -447,7 +471,7 @@ class LivinHandler(BaseHTTPRequestHandler):
                 return self._send_json({"error": "Message content is required"}, HTTPStatus.BAD_REQUEST)
             provider = body.get("provider") or llm_.PROVIDER
             model = (body.get("model") or "").strip() or None
-            max_cycles = max(1, min(100, int(body.get("maxCycles", 25))))
+            max_cycles = max(1, min(100, int(body.get("maxCycles", 100))))
             now = _now_iso()
 
             user_msg = {
@@ -546,7 +570,22 @@ class LivinHandler(BaseHTTPRequestHandler):
         return self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
 
 
+def _start_telegram_bot():
+    """Start the Telegram bot script in the background when server.py launches."""
+    for script in TELEGRAM_CANDIDATES:
+        if script.exists():
+            proc = subprocess.Popen(
+                [sys.executable, str(script)],
+                cwd=str(PROJECT_ROOT),
+            )
+            print(f"Telegram bot activated: {script} (pid={proc.pid})")
+            return proc
+    print("Telegram bot script not found; skipping auto-start.")
+    return None
+
+
 def main():
+    telegram_proc = _start_telegram_bot()
     server = ThreadingHTTPServer(("127.0.0.1", PORT), LivinHandler)
     print(f"Livin backend server running at http://127.0.0.1:{PORT}")
     try:
@@ -555,6 +594,12 @@ def main():
         print("\nShutting down server...")
     finally:
         server.server_close()
+        if telegram_proc is not None and telegram_proc.poll() is None:
+            telegram_proc.terminate()
+            try:
+                telegram_proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                telegram_proc.kill()
 
 
 if __name__ == "__main__":
