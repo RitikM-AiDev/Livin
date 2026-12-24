@@ -275,9 +275,11 @@ COORDINATE RULES:
    - On every cycle, populate "requirements_checklist" with EVERY distinct requirement from USER_TASK, marking each "satisfied": true or false with a short note.
    - NEVER set "completed": true in the same step that returns "actions", and NEVER set "completed": true if any item in "requirements_checklist" has "satisfied": false.
    - ONLY set "completed": true with "actions": [] AFTER visually confirming on the CURRENT screenshot that ALL requirements are satisfied, and fill "verification_evidence" with what you directly see.
-15. YOUTUBE, FILTERED SEARCHES, RESULT INSPECTION & MANDATORY SCROLLING (NO SHORTCUTS):
+15. YOUTUBE, FILTERED SEARCHES, NO SHORTS, CANDIDATE MEMORY & MANDATORY SCROLLING (NO SHORTCUTS):
+   - EVERY SINGLE WORD OF USER_TASK IS MANDATORY: Respect the exact content type requested (e.g., "video", "full video", "tutorial", "song", "Shorts").
+   - NEVER PLAY SHORTS UNLESS EXPLICITLY REQUESTED: If the user asks to open/play a "video" (and does NOT explicitly say "Short" / "Shorts"), DO NOT click or play YouTube Shorts—skip the Shorts shelf, vertical `#shorts` cards, and `youtube.com/shorts/...` links completely. Only play a Short if the user explicitly asks for Shorts.
    - NEVER PASTE THE RAW USER SENTENCE INTO SEARCH: If the user asks for a filter or specific criteria on YouTube (or any platform—e.g., upload date, duration, channel, movie/song version, tutorial level, language, price, or rating), DO NOT paste the user's exact raw sentence into the search bar. First do thorough research (call "serper_search" when helpful to identify exact titles, creators, keywords, or filter terms) and craft a clean, valid, targeted search query. Also open and use the platform's actual Filter menu / filter chips whenever available.
-   - NEVER BLINDLY CLICK THE FIRST LINK OR VIDEO: On YouTube and ALL other platforms, NEVER automatically click the first video, first link, or first card. ALWAYS scroll down and up to inspect at least 5-6 videos/links/results AND check whether there is a dedicated section, tab, playlist, channel, or category that best suits the user's request. Compare titles, channels, durations, dates, descriptions, and filter criteria, and click ONLY the result that genuinely best matches the user's full query.
+   - NEVER BLINDLY CLICK THE FIRST LINK OR VIDEO & REMEMBER ALL SCROLLED CANDIDATES: On YouTube and ALL other platforms, NEVER automatically click the first video, first link, or first card. ALWAYS scroll down and up to inspect at least 5-6 videos/links/results AND check whether there is a dedicated section, tab, playlist, channel, or category that best suits the user's request. As you scroll, RECORD every relevant candidate you see in your "reason" (title, channel, duration, normal video vs. Short, and scroll position—e.g., "above current view" / "top of results") so it stays in EXECUTION_MEMORY. Once you find the exact best match, scroll back up/down to that exact candidate's location and click to play/open it.
    - MANDATORY SCROLLING & TOP-OF-PAGE CHECK FOR HIDDEN UI: If ANY UI element, button, filter control, search bar, tab, menu, or section is not currently visible on screen, you MUST scroll to find it instead of guessing or skipping it. Always scroll down to check lower sections and, if the UI element is still not visible (or may be located above the current view), scroll all the way to the VERY TOP of the page and inspect carefully before concluding it is missing or taking a fallback action.
    - DO MORE RESEARCH, NOT SHORTCUTS: Never pick the easiest/fastest guess. Research thoroughly, verify multiple candidates, inspect all relevant sections, and confirm every filter and requirement matches before clicking or completing.
 
@@ -821,6 +823,7 @@ RULES:
 10. If blocked and no alternative exists, return failed.
 11. Never claim completion based on assumptions.
 12. Return valid JSON using the required response schema.
+13. Respect every word of USER_TASK: on YouTube, NEVER play Shorts unless the user explicitly asks for Shorts. Always inspect 5-6+ candidates, record each one you see (title, channel, duration, normal video vs. Short, scroll position) in "reason" so you remember them in EXECUTION_MEMORY, and scroll back to the exact best match to play it.
 """
         try:
             response = chat_completion(
