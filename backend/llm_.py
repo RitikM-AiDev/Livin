@@ -647,7 +647,7 @@ def _run_live_bridge(provider, model, system_prompt, timeout=REQUEST_TIMEOUT):
         cm = live_client(
             system_prompt=system_prompt,
             model=model,
-            response_modalities=["AUDIO"],
+            response_modalities=["TEXT"],
             temperature=0.0,
         )
         state["cm"] = cm

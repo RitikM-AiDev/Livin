@@ -144,7 +144,7 @@ async def live_client(
 ):
     client = get_client("gemini")
     target_model = model or GEMINI_LIVE_MODEL
-    modalities = response_modalities or ["AUDIO"]
+    modalities = response_modalities or ["TEXT"]
     config_kwargs = {
         "response_modalities": modalities,
         "system_instruction": system_prompt or "You are Livin, a Windows desktop assistant."
@@ -196,6 +196,8 @@ async def live_chat_completion(session, prompt: str, image_bytes: bytes | None =
             model_turn = getattr(sc, "model_turn", None)
             if model_turn and getattr(model_turn, "parts", None):
                 for part in model_turn.parts:
+                    if getattr(part, "thought", False):
+                        continue
                     if getattr(part, "text", None):
                         text_chunks.append(part.text)
                     if getattr(part, "inline_data", None):
