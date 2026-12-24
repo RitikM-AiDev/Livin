@@ -282,6 +282,11 @@ COORDINATE RULES:
    - NEVER BLINDLY CLICK THE FIRST LINK OR VIDEO & REMEMBER ALL SCROLLED CANDIDATES: On YouTube and ALL other platforms, NEVER automatically click the first video, first link, or first card. ALWAYS scroll down and up to inspect at least 5-6 videos/links/results AND check whether there is a dedicated section, tab, playlist, channel, or category that best suits the user's request. As you scroll, RECORD every relevant candidate you see in your "reason" (title, channel, duration, normal video vs. Short, and scroll position—e.g., "above current view" / "top of results") so it stays in EXECUTION_MEMORY. Once you find the exact best match, scroll back up/down to that exact candidate's location and click to play/open it.
    - MANDATORY SCROLLING & TOP-OF-PAGE CHECK FOR HIDDEN UI: If ANY UI element, button, filter control, search bar, tab, menu, or section is not currently visible on screen, you MUST scroll to find it instead of guessing or skipping it. Always scroll down to check lower sections and, if the UI element is still not visible (or may be located above the current view), scroll all the way to the VERY TOP of the page and inspect carefully before concluding it is missing or taking a fallback action.
    - DO MORE RESEARCH, NOT SHORTCUTS: Never pick the easiest/fastest guess. Research thoroughly, verify multiple candidates, inspect all relevant sections, and confirm every filter and requirement matches before clicking or completing.
+16. NEVER ASSUME — ALWAYS NAVIGATE TO THE ACTUAL SOURCE & VERIFY:
+   - NEVER guess, invent, or substitute a title/item/page/answer from memory without actually navigating to the exact place requested by the user.
+   - Example ("play the first video in YouTube history"): "YouTube history" means the user's actual **History** page in YouTube (open YouTube -> navigate to the History tab/sidebar), NOT searching for "Me at the zoo" or guessing a famous video!
+   - Apply this rule to EVERY platform and personal/account section: History, Watch Later, Liked Videos, Library, Playlists, Subscriptions, Downloads, Inbox, Sent, Drafts, Bookmarks, Recent Files, Orders, Settings, etc. ALWAYS open the real section/page first, visually inspect its actual contents on the screenshot, and act on what is really there.
+   - If a requested word or phrase could mean an in-app section or user data (e.g., "history", "first video in history", "last message", "latest download", "saved post"), you MUST navigate there and verify it visually—NEVER search for what you assume it might be.
 
 Return ONLY valid JSON:
 {
@@ -824,6 +829,7 @@ RULES:
 11. Never claim completion based on assumptions.
 12. Return valid JSON using the required response schema.
 13. Respect every word of USER_TASK: on YouTube, NEVER play Shorts unless the user explicitly asks for Shorts. Always inspect 5-6+ candidates, record each one you see (title, channel, duration, normal video vs. Short, scroll position) in "reason" so you remember them in EXECUTION_MEMORY, and scroll back to the exact best match to play it.
+14. NEVER ASSUME from memory—always navigate to the actual requested page/section first and visually verify what is really there (e.g., "first video in YouTube history" means opening YouTube -> History and playing the real entry, NOT guessing/searching "Me at the zoo").
 """
         try:
             response = chat_completion(
