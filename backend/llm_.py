@@ -1,5 +1,4 @@
 import ast
-import asyncio
 import json
 import platform
 import re
@@ -11,7 +10,7 @@ import numpy as np
 import pyautogui
 from PIL import Image, ImageDraw
 
-from routers import REQUEST_TIMEOUT, chat_completion, live_chat_completion, live_client
+from routers import chat_completion
 from setup_store import ensure_setup_gui, has_screen_permission
 from tools import (
     click,
@@ -42,7 +41,6 @@ SCREENSHOT_PATH = BASE_DIR / "screenshot.png"
 DEFAULT_SCREENSHOT_DIR = Path("C:/Livin") if platform.system() == "Windows" else Path.home() / "Livin"
 PROVIDER = "gemini"
 MODEL = None
-USE_LIVE_CLIENT = True
 CURRENT_OS = platform.system()
 def write_file_content(path: str, content: str):
     with open(path, "w", encoding="utf-8") as f:
@@ -639,72 +637,6 @@ def validate_completion(result):
         return False, "Missing verification evidence."
     return True, evidence
 
-def _run_live_bridge(provider, model, system_prompt, timeout=REQUEST_TIMEOUT):
-    """Maintain a single persistent Gemini Live session on a background event loop."""
-    loop = asyncio.new_event_loop()
-    state = {"session": None, "cm": None, "ready": asyncio.Event(), "stop": None}
-
-    async def _startup():
-        state["stop"] = asyncio.Event()
-        cm = live_client(
-            system_prompt=system_prompt,
-            model=model,
-            response_modalities=["TEXT"],
-            temperature=0.0,
-        )
-        state["cm"] = cm
-        state["session"] = await cm.__aenter__()
-        state["ready"].set()
-        await state["stop"].wait()
-        await cm.__aexit__(None, None, None)
-
-    def _thread_main():
-        asyncio.set_event_loop(loop)
-        try:
-            loop.run_until_complete(_startup())
-        except Exception as exc:
-            state["error"] = exc
-            state["ready"].set()
-        finally:
-            loop.close()
-
-    import threading
-    t = threading.Thread(target=_thread_main, daemon=True)
-    t.start()
-
-    deadline = time.monotonic() + timeout
-    while not state["ready"].is_set() and time.monotonic() < deadline:
-        time.sleep(0.05)
-    if not state["ready"].is_set():
-        raise TimeoutError(f"Gemini Live connection timed out after {timeout:.0f}s")
-    if "error" in state:
-        raise state["error"]
-
-    def ask(prompt: str, image_bytes: bytes, mime_type: str = "image/jpeg") -> str:
-        fut = asyncio.run_coroutine_threadsafe(
-            live_chat_completion(
-                state["session"],
-                prompt=prompt,
-                image_bytes=image_bytes,
-                mime_type=mime_type,
-                json_mode=True,
-                timeout=timeout,
-            ),
-            loop,
-        )
-        return fut.result(timeout=timeout + 5)
-
-    def close():
-        if state["stop"] is not None and not loop.is_closed():
-            try:
-                loop.call_soon_threadsafe(state["stop"].set)
-            except Exception:
-                pass
-        t.join(timeout=5)
-
-    return ask, close
-
-
 def automation(
     provider: str = PROVIDER,
     model: str | None = MODEL,
@@ -713,7 +645,6 @@ def automation(
     task: str | None = None,
     on_event=None,
     stop_event=None,
-    use_live: bool = USE_LIVE_CLIENT,
 ):
     def _emit(event_type, **data):
         if on_event is not None:
@@ -736,38 +667,15 @@ def automation(
             "cycles": 0
         }
     system_prompt_text = ENHANCE_SYSTEM_PROMPT.replace("__CURRENT_OS__", CURRENT_OS)
-    live_ask = None
-    live_close = None
-    if provider == "gemini" and use_live:
-        try:
-            live_ask, live_close = _run_live_bridge(
-                provider=provider,
-                model=model,
-                system_prompt=system_prompt_text,
-                timeout=REQUEST_TIMEOUT,
-            )
-            print("[Live] Connected to Gemini Live client session.")
-            _emit("info", cycle=0, message="Connected to Gemini Live session.")
-        except Exception as exc:
-            print(f"[Live] Could not connect to Gemini Live ({exc}); falling back to standard client.")
-            _emit("info", cycle=0, message=f"Live client unavailable ({exc}); using standard client.")
-            live_ask = None
-            live_close = None
-
-    try:
-        return _automation_loop(
-            provider=provider,
-            model=model,
-            max_cycles=max_cycles,
-            task=task,
-            on_event=on_event,
-            stop_event=stop_event,
-            system_prompt_text=system_prompt_text,
-            live_ask=live_ask,
-        )
-    finally:
-        if live_close is not None:
-            live_close()
+    return _automation_loop(
+        provider=provider,
+        model=model,
+        max_cycles=max_cycles,
+        task=task,
+        on_event=on_event,
+        stop_event=stop_event,
+        system_prompt_text=system_prompt_text,
+    )
 
 
 def _automation_loop(
@@ -778,7 +686,6 @@ def _automation_loop(
     on_event,
     stop_event,
     system_prompt_text,
-    live_ask=None,
 ):
     def _emit(event_type, **data):
         if on_event is not None:
@@ -826,12 +733,11 @@ def _automation_loop(
             }
         print(f"\n--- CYCLE {cycle}/{max_cycles} ---")
         _emit("cycle_start", cycle=cycle, max_cycles=max_cycles)
-        use_jpeg = live_ask is not None
         try:
             image_bytes, dimensions, curr_fingerprint = capture_screen(
-                max_width=1280 if (provider == "ollama" or use_jpeg) else None,
+                max_width=1280 if provider == "ollama" else None,
                 last_click_norm=last_click_norm,
-                image_format="JPEG" if use_jpeg else "PNG",
+                image_format="PNG",
             )
         except Exception as exc:
             _emit("error", cycle=cycle, message=str(exc))
@@ -912,24 +818,17 @@ RULES:
 12. Return valid JSON using the required response schema.
 """
         try:
-            if live_ask is not None:
-                response = live_ask(
-                    prompt=prompt,
-                    image_bytes=image_bytes,
-                    mime_type="image/jpeg",
-                )
-            else:
-                response = chat_completion(
-                    provider=provider,
-                    prompt=prompt,
-                    model=model,
-                    mime_type="image/png",
-                    image_bytes=image_bytes,
-                    temperature=0.0,
-                    max_tokens=4096,
-                    json_mode=True,
-                    system_prompt=system_prompt_text,
-                )
+            response = chat_completion(
+                provider=provider,
+                prompt=prompt,
+                model=model,
+                mime_type="image/png",
+                image_bytes=image_bytes,
+                temperature=0.0,
+                max_tokens=4096,
+                json_mode=True,
+                system_prompt=system_prompt_text,
+            )
             result = parse_llm_json(response)
             if not isinstance(result, dict):
                 raise ValueError("Model response must be a JSON object.")

@@ -2,9 +2,7 @@ import base64
 import os
 import json
 import threading
-import asyncio
 from pathlib import Path
-from contextlib import asynccontextmanager
 import requests
 from dotenv import load_dotenv
 from google import genai
@@ -36,7 +34,7 @@ PROVIDERS = {
         "type": "gemini",
         "env_keys": ("GEMINI_API_KEY", "gemini_api_key", "GOOGLE_API_KEY"),
         "base_url": None,
-        "default_model": "gemini-2.5-flash-lite"
+        "default_model": "gemini-3.5-flash-lite"
     },
     "hf": {
         "type": "hf",
@@ -55,7 +53,6 @@ PROVIDER_ALIASES = {
     "huggingface": "hf",
     "hugging_face": "hf"
 }
-GEMINI_LIVE_MODEL = os.getenv("GEMINI_LIVE_MODEL") or "gemini-4-live"
 def normalize_provider(provider: str) -> str:
     key = provider.strip().lower()
     key = PROVIDER_ALIASES.get(key, key)
@@ -135,90 +132,6 @@ def _validate_response(raw: str, json_mode: bool) -> str:
         except json.JSONDecodeError as exc:
             raise ValueError(f"Invalid JSON response: {raw[:300]}") from exc
     return raw
-@asynccontextmanager
-async def live_client(
-    system_prompt=None,
-    tools=None,
-    model: str | None = None,
-    response_modalities: list[str] | None = None,
-    temperature: float | None = 0.1
-):
-    client = get_client("gemini")
-    target_model = model or GEMINI_LIVE_MODEL
-    modalities = response_modalities or ["TEXT"]
-    config_kwargs = {
-        "response_modalities": modalities,
-        "system_instruction": system_prompt or "You are Livin, a Windows desktop assistant."
-    }
-    if tools:
-        config_kwargs["tools"] = tools
-    if temperature is not None:
-        config_kwargs["temperature"] = temperature
-    if "AUDIO" in modalities:
-        config_kwargs["output_audio_transcription"] = types.AudioTranscriptionConfig()
-    config = types.LiveConnectConfig(**config_kwargs)
-    try:
-        async with client.aio.live.connect(
-            model=target_model,
-            config=config
-        ) as session:
-            yield session
-    finally:
-        await client.aio.aclose()
-async def send_live_frame(
-    session,
-    image_bytes: bytes,
-    mime_type="image/jpeg"
-):
-    await session.send_realtime_input(
-        video=types.Blob(
-            data=image_bytes,
-            mime_type=mime_type
-        )
-    )
-async def live_chat_completion(session, prompt: str, image_bytes: bytes | None = None, mime_type: str = "image/jpeg", json_mode: bool = True, timeout: float = 30.0) -> str:
-    if json_mode:
-        prompt += "\nReturn ONLY valid JSON. No markdown or explanations."
-    parts = [types.Part.from_text(text=prompt)]
-    if image_bytes:
-        parts.append(types.Part.from_bytes(data=image_bytes, mime_type=mime_type))
-    async def _request():
-        print("[Live] Sending request")
-        await session.send_client_content(turns=types.Content(role="user", parts=parts), turn_complete=True)
-        text_chunks = []
-        transcript_chunks = []
-        async for response in session.receive():
-            print("[Live] Response received")
-            sc = getattr(response, "server_content", None)
-            if not sc:
-                continue
-            if getattr(sc, "interrupted", False):
-                raise RuntimeError("Gemini Live response interrupted")
-            model_turn = getattr(sc, "model_turn", None)
-            if model_turn and getattr(model_turn, "parts", None):
-                for part in model_turn.parts:
-                    if getattr(part, "thought", False):
-                        continue
-                    if getattr(part, "text", None):
-                        text_chunks.append(part.text)
-                    if getattr(part, "inline_data", None):
-                        print("[Live] Audio data received")
-            transcription = getattr(sc, "output_transcription", None)
-            if transcription and getattr(transcription, "text", None):
-                transcript_chunks.append(transcription.text)
-                print("[Live] Transcription received")
-            if getattr(sc, "turn_complete", False):
-                print("[Live] Turn complete")
-                break
-        raw = "".join(text_chunks).strip() or "".join(transcript_chunks).strip()
-        print(f"[Live] Text chunks: {len(text_chunks)}")
-        print(f"[Live] Transcript chunks: {len(transcript_chunks)}")
-        print(f"[Live] Response: {raw[:500]}")
-        return raw
-    raw = await asyncio.wait_for(_request(), timeout=timeout)
-    return _validate_response(raw, json_mode)
-
-    
 def _call_with_timeout(fn, timeout: float = REQUEST_TIMEOUT):
     box = {"result": None, "error": None}
     def target():
