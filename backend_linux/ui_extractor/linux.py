@@ -99,8 +99,7 @@ def _walk_node(
         pass
 
     try:
-        child_count = node.childCount
-        for i in range(child_count):
+        for i in range(node.childCount):
             if len(elements) >= max_elements or time.monotonic() >= deadline:
                 break
             try:
@@ -134,7 +133,7 @@ def extract_elements(
         import pyatspi
     except ImportError:
         limitations.append(
-            "pyatspi is not installed; install system package 'python3-pyatspi at-spi2-core' "
+            "pyatspi is not installed; install 'python3-pyatspi at-spi2-core' "
             "or rely on OCR/coordinate fallback."
         )
         return [], {}, limitations

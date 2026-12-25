@@ -545,6 +545,152 @@ def is_repeated_action(action, previous_action):
     return action["function_name"] == previous_action["function_name"] and action.get("params") == previous_action.get("params")
 
 
+GROUNDING_SYSTEM_PROMPT = """You are an expert UI visual-grounding and mouse-coordinate calculation assistant.
+
+Your task is to identify the exact clickable location of the UI element requested by the user from the provided screenshot.
+
+Follow this method strictly:
+
+1. Inspect the screenshot carefully.
+   - Examine the entire screenshot, especially the requested UI element.
+   - Identify the actual clickable area, not just the nearby icon or text.
+   - Distinguish similar elements (for example, a tab's close (x) button versus the New Tab (+) button).
+   - Never estimate or guess coordinates.
+
+2. Identify the bounding box.
+   - Determine the exact clickable region: x1, y1, x2, y2
+   - Use the screenshot's top-left corner as (0, 0).
+
+3. Calculate the center point.
+   - center_x = (x1 + x2) / 2
+   - center_y = (y1 + y2) / 2
+
+4. Convert screenshot coordinates into actual screen coordinates.
+   - scale_x = screen_width / screenshot_width
+   - scale_y = screen_height / screenshot_height
+   - screen_x = center_x * scale_x
+   - screen_y = center_y * scale_y
+
+5. Verify the result.
+   - Ensure the coordinate falls inside the requested element's clickable area.
+   - Check that it does not overlap a nearby button.
+   - If screenshot and screen dimensions are identical, use the center coordinates directly.
+   - Do not confuse the close button with the New Tab button.
+
+6. Handle uncertainty honestly.
+   - If the element is not visible, obscured, or ambiguous, return "found": false.
+   - Never fabricate a coordinate.
+
+Output requirements:
+Return ONLY valid JSON. No explanations, Markdown, or additional text.
+
+{
+  "found": true,
+  "element": "New Tab button",
+  "bbox": {
+    "x1": 0,
+    "y1": 0,
+    "x2": 0,
+    "y2": 0
+  },
+  "screenshot_center": {
+    "x": 0,
+    "y": 0
+  },
+  "screen_coordinates": {
+    "x": 0,
+    "y": 0
+  },
+  "confidence": 0.0
+}
+"""
+
+
+def locate_ui_element(
+    element_name: str,
+    provider: str = PROVIDER,
+    model: str | None = MODEL,
+    max_width: int | None = None,
+) -> dict:
+    """Strictly locate a single UI element via the 6-step visual-grounding method and verify math in Python."""
+    png_bytes = win_screenshot(region=None, save_path=None)
+    img = Image.open(BytesIO(png_bytes)).convert("RGB")
+    screen_w, screen_h = get_screen_size()
+    if max_width and img.width > max_width:
+        scale = max_width / img.width
+        img = img.resize((max_width, max(1, round(img.height * scale))))
+    shot_w, shot_h = img.size
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    prompt = (
+        f"Requested UI element: {element_name}\n"
+        f"screenshot_width: {shot_w}\n"
+        f"screenshot_height: {shot_h}\n"
+        f"screen_width: {screen_w}\n"
+        f"screen_height: {screen_h}\n"
+        "Find the exact clickable bounding box (x1, y1, x2, y2) in screenshot pixels with (0, 0) at top-left."
+    )
+    raw = chat_completion(
+        provider=provider,
+        prompt=prompt,
+        model=model,
+        mime_type="image/png",
+        image_bytes=buf.getvalue(),
+        temperature=0.0,
+        max_tokens=512,
+        json_mode=True,
+        system_prompt=GROUNDING_SYSTEM_PROMPT,
+    )
+    data = parse_llm_json(raw)
+    if not isinstance(data, dict) or data.get("found") is not True:
+        return {
+            "found": False,
+            "element": element_name,
+            "bbox": {"x1": 0, "y1": 0, "x2": 0, "y2": 0},
+            "screenshot_center": {"x": 0, "y": 0},
+            "screen_coordinates": {"x": 0, "y": 0},
+            "confidence": 0.0,
+        }
+    bbox = data.get("bbox")
+    if isinstance(bbox, dict) and all(k in bbox for k in ("x1", "y1", "x2", "y2")):
+        x1, y1, x2, y2 = float(bbox["x1"]), float(bbox["y1"]), float(bbox["x2"]), float(bbox["y2"])
+    elif isinstance(bbox, (list, tuple)) and len(bbox) == 4:
+        x1, y1, x2, y2 = float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3])
+    else:
+        return {
+            "found": False,
+            "element": element_name,
+            "bbox": {"x1": 0, "y1": 0, "x2": 0, "y2": 0},
+            "screenshot_center": {"x": 0, "y": 0},
+            "screen_coordinates": {"x": 0, "y": 0},
+            "confidence": 0.0,
+        }
+    if x2 <= x1 or y2 <= y1 or x1 < 0 or y1 < 0 or x2 > shot_w or y2 > shot_h:
+        return {
+            "found": False,
+            "element": element_name,
+            "bbox": {"x1": int(round(x1)), "y1": int(round(y1)), "x2": int(round(x2)), "y2": int(round(y2))},
+            "screenshot_center": {"x": 0, "y": 0},
+            "screen_coordinates": {"x": 0, "y": 0},
+            "confidence": 0.0,
+        }
+    # Programmatically recompute center and scale to eliminate arithmetic errors.
+    center_x = (x1 + x2) / 2.0
+    center_y = (y1 + y2) / 2.0
+    scale_x = screen_w / float(max(1, shot_w))
+    scale_y = screen_h / float(max(1, shot_h))
+    screen_x = max(0, min(screen_w - 1, round(center_x * scale_x)))
+    screen_y = max(0, min(screen_h - 1, round(center_y * scale_y)))
+    return {
+        "found": True,
+        "element": str(data.get("element") or element_name),
+        "bbox": {"x1": round(x1), "y1": round(y1), "x2": round(x2), "y2": round(y2)},
+        "screenshot_center": {"x": round(center_x, 2), "y": round(center_y, 2)},
+        "screen_coordinates": {"x": int(screen_x), "y": int(screen_y)},
+        "confidence": float(data.get("confidence") or 0.0),
+    }
+
+
 def resolve_action_coordinates(
     action: dict,
     dimensions: dict,
@@ -618,6 +764,8 @@ def resolve_action_coordinates(
             )
 
     bbox = action.get("bbox") or params.pop("bbox", None)
+    if isinstance(bbox, dict) and all(k in bbox for k in ("x1", "y1", "x2", "y2")):
+        bbox = [bbox["x1"], bbox["y1"], bbox["x2"], bbox["y2"]]
     if function_name in ("screenshot", "record_screen"):
         if isinstance(bbox, (list, tuple)) and len(bbox) == 4:
             left, top, right, bottom = bbox
@@ -1048,13 +1196,6 @@ def _automation_loop(
                     "SMALL WINDOW DETECTED: Prefer maximizing/expanding it first if possible. "
                     "If fixed-size, use the fine 50-unit cyan grid lines and red previous-click crosshair to click accurately."
                 )
-        linux_ui_note = ""
-        if CURRENT_OS == "Linux":
-            linux_ui_note = (
-                "LINUX UI-ONLY RULE (MANDATORY):\n"
-                "NEVER use shortcut keys (press_keys like Ctrl+T, Alt+Tab, Ctrl+L, Alt+F10, Super, etc.) on Linux! "
-                "ALWAYS click visible UI buttons, icons, tabs, menus, app launcher/dock, and search bars directly."
-            )
         memory = get_execution_memory(
             action_history,
             completed_steps=completed_steps,
@@ -1072,8 +1213,6 @@ SCREEN_STATE:
 {screen_note}
 SMALL_WINDOW_UI_ELEMENTS:
 {small_window_note}
-LINUX_UI_ONLY_RULE:
-{linux_ui_note}
 COORDINATE_REFINEMENT:
 {coord_refinement_note}
 VISUAL_VERIFICATION_CHECK:
@@ -1290,10 +1429,6 @@ RULES:
                     "function_name": function_name,
                     "params": params
                 }
-                if CURRENT_OS == "Linux" and function_name == "press_keys":
-                    raise ValueError(
-                        "On Linux, shortcut keys (press_keys) are disabled. Click the visible UI button, icon, tab, or menu instead."
-                    )
                 if function_name == "type_text":
                     txt = params.get("text", "")
                     if "\n" in txt or any(
@@ -1354,7 +1489,7 @@ RULES:
                     cycle=cycle,
                     action=resolved_action
                 )
-                if function_name == "copy_to_clipboard" and CURRENT_OS != "Linux":
+                if function_name == "copy_to_clipboard":
                     has_alt_space = any(
                         a.get("function_name") == "press_keys"
                         and {

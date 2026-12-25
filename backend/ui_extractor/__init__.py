@@ -30,14 +30,9 @@ from .common import (
 )
 
 _SYS = platform.system().lower()
-if _SYS == "windows":
-    from . import windows as _backend
-elif _SYS == "linux":
-    from . import linux as _backend
-elif _SYS == "darwin":
-    from . import macos as _backend
-else:
-    raise RuntimeError(f"Unsupported operating system: {platform.system()}")
+if _SYS != "windows":
+    raise RuntimeError(f"Livin UI extractor only supports Windows (got {platform.system()}).")
+from . import windows as _backend
 
 _cache_lock = threading.RLock()
 _cache: dict[str, Any] = {
