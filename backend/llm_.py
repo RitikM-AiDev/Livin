@@ -50,6 +50,13 @@ PROVIDER = "gemini"
 MODEL = None
 CURRENT_OS = platform.system()
 COORD_DEBUG = os.getenv("LIVIN_COORD_DEBUG", "0").strip().lower() in ("1", "true", "yes")
+USE_SOM = os.getenv("LIVIN_USE_SOM", "0").strip().lower() in ("1", "true", "yes")
+try:
+    from ui_extractor import click_element as som_click_element, draw_element_boxes as som_draw_boxes, get_visible_elements as som_get_elements
+except Exception:
+    som_click_element = None
+    som_draw_boxes = None
+    som_get_elements = None
 def write_file_content(path: str, content: str):
     with open(path, "w", encoding="utf-8") as f:
         f.write(content)
@@ -1261,6 +1268,22 @@ RULES:
                 })
                 break
             try:
+                if function_name in ("click", "left_click", "right_click") and action.get("element_id") is not None and som_click_element is not None:
+                    eid = int(action["element_id"])
+                    btn = "right" if function_name == "right_click" else str((action.get("params") or {}).get("button", "left"))
+                    som_res = som_click_element(eid, button=btn, prefer_native=True)
+                    resolved_action = {"function_name": function_name, "element_id": eid, "params": som_res}
+                    executed_actions.append(resolved_action)
+                    sw = max(1, dimensions["screen_width"])
+                    sh = max(1, dimensions["screen_height"])
+                    ox, oy = dimensions.get("monitor_origin", [0, 0])
+                    last_click_norm = (
+                        round(((som_res["x"] - ox) / sw) * 1000),
+                        round(((som_res["y"] - oy) / sh) * 1000),
+                    )
+                    _emit("action", cycle=cycle, action=resolved_action)
+                    time.sleep(1)
+                    continue
                 params = resolve_action_coordinates(action, dimensions)
                 params = normalize_action_params(function_name, params)
                 resolved_action = {
