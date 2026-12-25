@@ -11,7 +11,6 @@ from io import BytesIO
 from pathlib import Path
 
 import numpy as np
-import pyautogui
 from PIL import Image, ImageDraw
 
 from routers import chat_completion

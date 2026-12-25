@@ -358,8 +358,84 @@ if IS_WINDOWS:
             user32.mouse_event(0x0800, 0, 0, delta & 0xFFFFFFFF, 0)
 
 else:
-    import pyautogui
-    import pyperclip
+    import os
+    import shutil
+    import subprocess
+    import tempfile
+
+    _pyautogui_mod = None
+    _pyperclip_mod = None
+
+    def _get_pyautogui():
+        global _pyautogui_mod
+        if _pyautogui_mod is None:
+            import pyautogui as _pg
+            _pyautogui_mod = _pg
+        return _pyautogui_mod
+
+    def _get_pyperclip():
+        global _pyperclip_mod
+        if _pyperclip_mod is None:
+            import pyperclip as _pc
+            _pyperclip_mod = _pc
+        return _pyperclip_mod
+
+    def _is_wayland() -> bool:
+        return bool(os.environ.get("WAYLAND_DISPLAY")) or os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland"
+
+    def _linux_capture_full_png() -> bytes:
+        """Capture full screen on Linux (Wayland or X11) using native OS tools first."""
+        fd, tmp_path = tempfile.mkstemp(suffix=".png", prefix="livin_cap_")
+        os.close(fd)
+        try:
+            cmds = []
+            if _is_wayland():
+                if shutil.which("grim"):
+                    cmds.append(["grim", tmp_path])
+                if shutil.which("gnome-screenshot"):
+                    cmds.append(["gnome-screenshot", "-f", tmp_path])
+                if shutil.which("spectacle"):
+                    cmds.append(["spectacle", "-b", "-n", "-o", tmp_path])
+            else:
+                if shutil.which("scrot"):
+                    cmds.append(["scrot", "-o", tmp_path])
+                if shutil.which("import"):
+                    cmds.append(["import", "-window", "root", tmp_path])
+                if shutil.which("gnome-screenshot"):
+                    cmds.append(["gnome-screenshot", "-f", tmp_path])
+                if shutil.which("grim"):
+                    cmds.append(["grim", tmp_path])
+
+            last_err = None
+            for cmd in cmds:
+                try:
+                    res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=10)
+                    if res.returncode == 0 and os.path.exists(tmp_path) and os.path.getsize(tmp_path) > 0:
+                        with open(tmp_path, "rb") as f:
+                            return f.read()
+                    last_err = res.stderr.decode("utf-8", errors="replace").strip()
+                except Exception as exc:
+                    last_err = str(exc)
+
+            # Fallback to lazy PyAutoGUI (X11 only)
+            try:
+                import io
+                img = _get_pyautogui().screenshot()
+                buf = io.BytesIO()
+                img.save(buf, format="PNG")
+                return buf.getvalue()
+            except Exception as exc:
+                hint = (
+                    "Install 'gnome-screenshot' (or 'grim' on Wayland / 'scrot' on X11): "
+                    "sudo apt install gnome-screenshot xdotool wl-clipboard xclip"
+                )
+                raise RuntimeError(f"Linux screenshot failed ({last_err or exc}). {hint}") from exc
+        finally:
+            try:
+                if os.path.exists(tmp_path):
+                    os.unlink(tmp_path)
+            except Exception:
+                pass
 
     _VK_TO_KEY = {
         0x08: "backspace",
@@ -379,6 +455,26 @@ else:
         0x5C: "winright",
     }
 
+    _XDO_KEY_MAP = {
+        "backspace": "BackSpace",
+        "tab": "Tab",
+        "enter": "Return",
+        "return": "Return",
+        "shift": "Shift_L",
+        "ctrl": "Control_L",
+        "alt": "Alt_L",
+        "esc": "Escape",
+        "escape": "Escape",
+        "space": "space",
+        "left": "Left",
+        "up": "Up",
+        "right": "Right",
+        "down": "Down",
+        "delete": "Delete",
+        "win": "Super_L",
+        "winright": "Super_R",
+    }
+
     def _vk_to_name(key):
         if isinstance(key, str):
             return key.lower()
@@ -388,9 +484,53 @@ else:
             return chr(key).lower()
         raise ValueError(f"Unsupported key code on Linux: {key}")
 
+    def _to_xdo_key(name: str) -> str:
+        low = name.lower()
+        return _XDO_KEY_MAP.get(low, low)
+
+    def get_foreground_window_rect():
+        """Not supported on Linux without window-manager-specific tools; returns None."""
+        return None
+
     def get_screen_size():
-        size = pyautogui.size()
+        # 1) xdotool
+        if shutil.which("xdotool"):
+            try:
+                out = subprocess.check_output(["xdotool", "getdisplaygeometry"], stderr=subprocess.DEVNULL, timeout=3).decode().strip()
+                parts = out.split()
+                if len(parts) == 2:
+                    return int(parts[0]), int(parts[1])
+            except Exception:
+                pass
+        # 2) wlr-randr (Wayland) or xrandr (X11)
+        for tool_cmd in (["xrandr", "--current"], ["wlr-randr"]):
+            if shutil.which(tool_cmd[0]):
+                try:
+                    import re
+                    out = subprocess.check_output(tool_cmd, stderr=subprocess.DEVNULL, timeout=3).decode(errors="replace")
+                    m = re.search(r"(\d{3,5})x(\d{3,5})", out)
+                    if m:
+                        return int(m.group(1)), int(m.group(2))
+                except Exception:
+                    pass
+        # 3) Measure via native screenshot (works on Wayland & X11)
+        try:
+            import io
+            from PIL import Image
+            data = _linux_capture_full_png()
+            with Image.open(io.BytesIO(data)) as img:
+                return int(img.width), int(img.height)
+        except Exception:
+            pass
+        # 4) Fallback to PyAutoGUI (X11)
+        size = _get_pyautogui().size()
         return int(size.width), int(size.height)
+
+    def _has_xdotool() -> bool:
+        return bool(shutil.which("xdotool")) and not _is_wayland()
+
+    def _has_ydotool() -> bool:
+        return bool(shutil.which("ydotool"))
 
     def click(x: int, y: int, button: str = "left", delay: float = 0.2):
         if button not in ("left", "right"):
@@ -402,53 +542,104 @@ else:
         width, height = get_screen_size()
         if not (0 <= x < width and 0 <= y < height):
             raise ValueError("Coordinates outside screen")
+        btn_num = "1" if button == "left" else "3"
         with mouse_lock:
-            pyautogui.moveTo(x, y)
+            if _has_xdotool():
+                subprocess.run(["xdotool", "mousemove", str(x), str(y)], check=True)
+                time.sleep(delay)
+                subprocess.run(["xdotool", "click", btn_num], check=True)
+                return
+            if _has_ydotool():
+                subprocess.run(["ydotool", "mousemove", "--absolute", "-x", str(x), "-y", str(y)], check=True)
+                time.sleep(delay)
+                subprocess.run(["ydotool", "click", "0xC0" if button == "left" else "0xC1"], check=True)
+                return
+            pg = _get_pyautogui()
+            pg.moveTo(x, y)
             time.sleep(delay)
-            pyautogui.click(x=x, y=y, button=button)
+            pg.click(x=x, y=y, button=button)
 
     def move_cursor(x: int, y: int):
         width, height = get_screen_size()
         if not (0 <= x < width and 0 <= y < height):
             raise ValueError("Coordinates outside screen")
         with mouse_lock:
-            pyautogui.moveTo(x, y)
+            if _has_xdotool():
+                subprocess.run(["xdotool", "mousemove", str(x), str(y)], check=True)
+                return
+            if _has_ydotool():
+                subprocess.run(["ydotool", "mousemove", "--absolute", "-x", str(x), "-y", str(y)], check=True)
+                return
+            _get_pyautogui().moveTo(x, y)
 
     def press_key(key: int, delay: float = 0.05):
         name = _vk_to_name(key)
         with mouse_lock:
-            pyautogui.keyDown(name)
+            if _has_xdotool():
+                subprocess.run(["xdotool", "key", "--delay", str(max(10, int(delay * 1000))), _to_xdo_key(name)], check=True)
+                return
+            pg = _get_pyautogui()
+            pg.keyDown(name)
             try:
                 time.sleep(delay)
             finally:
-                pyautogui.keyUp(name)
+                pg.keyUp(name)
 
     def press_keys(*keys: int, delay: float = 0.05):
         names = [_vk_to_name(k) for k in keys]
         with mouse_lock:
+            if _has_xdotool():
+                combo = "+".join(_to_xdo_key(n) for n in names)
+                subprocess.run(["xdotool", "key", "--delay", str(max(10, int(delay * 1000))), combo], check=True)
+                return
+            pg = _get_pyautogui()
             for name in names:
-                pyautogui.keyDown(name)
+                pg.keyDown(name)
             try:
                 time.sleep(delay)
             finally:
                 for name in reversed(names):
-                    pyautogui.keyUp(name)
+                    pg.keyUp(name)
 
     def long_press_key(key: int, duration: float = 2.0):
         name = _vk_to_name(key)
         with mouse_lock:
-            pyautogui.keyDown(name)
+            if _has_xdotool():
+                xkey = _to_xdo_key(name)
+                subprocess.run(["xdotool", "keydown", xkey], check=True)
+                try:
+                    time.sleep(duration)
+                finally:
+                    subprocess.run(["xdotool", "keyup", xkey], check=False)
+                return
+            pg = _get_pyautogui()
+            pg.keyDown(name)
             try:
                 time.sleep(duration)
             finally:
-                pyautogui.keyUp(name)
+                pg.keyUp(name)
 
     def type_text(text: str, interval: float = 0.035):
         with mouse_lock:
-            pyautogui.write(text, interval=interval)
+            if _has_xdotool():
+                subprocess.run(["xdotool", "type", "--delay", str(max(10, int(interval * 1000))), "--", text], check=True)
+                return
+            if _has_ydotool():
+                subprocess.run(["ydotool", "type", "--key-delay", str(max(10, int(interval * 1000))), "--", text], check=True)
+                return
+            _get_pyautogui().write(text, interval=interval)
 
     def set_clipboard_text(text: str):
-        pyperclip.copy(text)
+        if _is_wayland() and shutil.which("wl-copy"):
+            subprocess.run(["wl-copy"], input=text.encode("utf-8"), check=True)
+            return
+        if shutil.which("xclip"):
+            subprocess.run(["xclip", "-selection", "clipboard"], input=text.encode("utf-8"), check=True)
+            return
+        if shutil.which("xsel"):
+            subprocess.run(["xsel", "--clipboard", "--input"], input=text.encode("utf-8"), check=True)
+            return
+        _get_pyperclip().copy(text)
 
     def drag(start_x: int, start_y: int, end_x: int, end_y: int, duration: float = 0.8, click_first: bool = True):
         if duration <= 0:
@@ -457,21 +648,40 @@ else:
         if not (0 <= start_x < width and 0 <= start_y < height and 0 <= end_x < width and 0 <= end_y < height):
             raise ValueError("Coordinates outside screen")
         with mouse_lock:
-            pyautogui.moveTo(start_x, start_y)
+            if _has_xdotool():
+                subprocess.run(["xdotool", "mousemove", str(start_x), str(start_y)], check=True)
+                time.sleep(0.06)
+                if click_first:
+                    subprocess.run(["xdotool", "click", "1"], check=True)
+                    time.sleep(0.04)
+                subprocess.run(["xdotool", "mousedown", "1"], check=True)
+                try:
+                    steps = max(2, int(duration / 0.02))
+                    for i in range(1, steps + 1):
+                        t = i / steps
+                        cx = round(start_x + (end_x - start_x) * t)
+                        cy = round(start_y + (end_y - start_y) * t)
+                        subprocess.run(["xdotool", "mousemove", str(cx), str(cy)], check=True)
+                        time.sleep(duration / steps)
+                finally:
+                    subprocess.run(["xdotool", "mouseup", "1"], check=False)
+                return
+            pg = _get_pyautogui()
+            pg.moveTo(start_x, start_y)
             time.sleep(0.06)
             if click_first:
-                pyautogui.click(start_x, start_y, button="left")
+                pg.click(start_x, start_y, button="left")
                 time.sleep(0.04)
-            pyautogui.mouseDown(start_x, start_y, button="left")
+            pg.mouseDown(start_x, start_y, button="left")
             time.sleep(0.04)
             try:
-                pyautogui.moveTo(end_x, end_y, duration=duration)
+                pg.moveTo(end_x, end_y, duration=duration)
             finally:
                 time.sleep(0.05)
-                pyautogui.mouseUp(end_x, end_y, button="left")
+                pg.mouseUp(end_x, end_y, button="left")
 
     def paint_tool(points: list = None, start_x: int = None, start_y: int = None, end_x: int = None, end_y: int = None, duration: float = None):
-        """Double-tap-and-drag fallback for Linux using PyAutoGUI."""
+        """Double-tap-and-drag fallback for Linux."""
         if not points and None not in (start_x, start_y, end_x, end_y):
             points = [[start_x, start_y], [end_x, end_y]]
         if not points or len(points) < 2:
@@ -489,19 +699,20 @@ else:
         dense = _interpolate_points(cleaned, step_px=4.0)
         delay = max(0.002, duration / max(1, len(dense) - 1)) if duration and duration > 0 else 0.005
 
+        pg = _get_pyautogui()
         with mouse_lock:
             sx, sy = dense[0]
-            pyautogui.moveTo(sx, sy)
+            pg.moveTo(sx, sy)
             time.sleep(0.06)
-            pyautogui.click(sx, sy, button="left")
+            pg.click(sx, sy, button="left")
             time.sleep(0.06)
-            pyautogui.mouseDown(sx, sy, button="left")
+            pg.mouseDown(sx, sy, button="left")
             try:
                 for x, y in dense[1:]:
-                    pyautogui.moveTo(x, y)
+                    pg.moveTo(x, y)
                     time.sleep(delay)
             finally:
-                pyautogui.mouseUp(button="left")
+                pg.mouseUp(button="left")
         return cleaned
 
     def scroll(direction: str = "down", amount: int = 500, x: int | None = None, y: int | None = None):
@@ -509,13 +720,15 @@ else:
         if direction not in ("up", "down"):
             raise ValueError("Direction must be 'up' or 'down'")
         clicks = max(1, abs(int(amount)) // 120) if abs(int(amount)) >= 120 else max(1, abs(int(amount)))
-        if direction == "down":
-            clicks = -clicks
         with mouse_lock:
             if x is not None and y is not None:
                 move_cursor(int(x), int(y))
                 time.sleep(0.05)
-            pyautogui.scroll(clicks)
+            if _has_xdotool():
+                btn = "5" if direction == "down" else "4"
+                subprocess.run(["xdotool", "click", "--repeat", str(clicks), btn], check=True)
+                return
+            _get_pyautogui().scroll(-clicks if direction == "down" else clicks)
 
 
 def left_click(x: int, y: int):
@@ -717,21 +930,24 @@ if IS_WINDOWS:
 else:
     def screenshot(region=None, save_path=None):
         import io
-        sw, sh = get_screen_size()
+        from PIL import Image
+        full_png = _linux_capture_full_png()
         if region is None:
-            img = pyautogui.screenshot()
+            data = full_png
         else:
             x, y, w, h = region
             if not all(isinstance(v, int) for v in (x, y, w, h)):
                 raise TypeError("Region values must be integers")
             if w <= 0 or h <= 0:
                 raise ValueError("Invalid screenshot size")
-            if x < 0 or y < 0 or x + w > sw or y + h > sh:
-                raise ValueError("Region outside screen")
-            img = pyautogui.screenshot(region=(x, y, w, h))
-        buf = io.BytesIO()
-        img.save(buf, format="PNG")
-        data = buf.getvalue()
+            with Image.open(io.BytesIO(full_png)) as img:
+                sw, sh = img.size
+                if x < 0 or y < 0 or x + w > sw or y + h > sh:
+                    raise ValueError("Region outside screen")
+                cropped = img.crop((x, y, x + w, y + h))
+                buf = io.BytesIO()
+                cropped.save(buf, format="PNG")
+                data = buf.getvalue()
         if save_path:
             with open(save_path, "wb") as file:
                 file.write(data)
