@@ -1019,6 +1019,13 @@ RULES:
         finally:
             image_bytes = None
             _cleanup_temp_screenshots()
+        if stop_event is not None and stop_event.is_set():
+            _emit("stopped", cycle=cycle, message="Cancelled by a newer task.")
+            return {
+                "status": "stopped",
+                "message": "Cancelled by a newer task.",
+                "cycles": cycle
+            }
         print(json.dumps(result, indent=4, ensure_ascii=False))
         plan = result.get("execution_plan")
         if isinstance(plan, list) and plan:

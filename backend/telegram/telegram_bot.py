@@ -24,6 +24,20 @@ SERVER_URL = os.getenv("LIVIN_SERVER_URL", "http://127.0.0.1:8000").rstrip("/")
 
 chat_conversations: dict[int, str] = {}
 active_runs: dict[int, str] = {}
+direct_stop_events: dict[int, threading.Event] = {}
+
+
+def _cancel_previous_task(chat_id: int) -> None:
+    old_run_id = active_runs.get(chat_id)
+    if old_run_id:
+        try:
+            requests.post(f"{SERVER_URL}/api/runs/{old_run_id}/stop", timeout=3)
+            print(f"[Telegram {chat_id}] Cancelled previous run {old_run_id}.")
+        except Exception as exc:
+            print(f"[Telegram {chat_id}] Could not cancel previous run {old_run_id}: {exc}")
+    old_event = direct_stop_events.get(chat_id)
+    if old_event is not None:
+        old_event.set()
 
 
 def send_telegram_message(chat_id: int, text: str) -> None:
@@ -106,7 +120,8 @@ def _run_via_server(chat_id: int, text: str) -> None:
                     final_message = ev.get("message") or final_message or last_reason
                     break
     finally:
-        active_runs.pop(chat_id, None)
+        if active_runs.get(chat_id) == run_id:
+            active_runs.pop(chat_id, None)
 
     body = final_message or last_reason or "Task finished."
     if final_status == "completed":
@@ -117,10 +132,10 @@ def _run_via_server(chat_id: int, text: str) -> None:
     send_telegram_message(chat_id, reply)
 
 
-def _run_direct(chat_id: int, text: str) -> None:
+def _run_direct(chat_id: int, text: str, stop_event: threading.Event | None = None) -> None:
     import llm_
 
-    outcome = llm_.automation(task=text)
+    outcome = llm_.automation(task=text, stop_event=stop_event)
     status = (outcome or {}).get("status", "completed")
     message = (outcome or {}).get("message", "Task finished.")
     if status == "completed":
@@ -129,17 +144,20 @@ def _run_direct(chat_id: int, text: str) -> None:
         send_telegram_message(chat_id, f"[{status.upper()}]\n\n{message}")
 
 
-def handle_task(chat_id: int, text: str) -> None:
+def handle_task(chat_id: int, text: str, stop_event: threading.Event | None = None) -> None:
     send_telegram_message(chat_id, f"Executing: {text}")
     try:
         _run_via_server(chat_id, text)
     except requests.RequestException as exc:
         print(f"[Telegram {chat_id}] Server unavailable ({exc}); running directly...")
         try:
-            _run_direct(chat_id, text)
+            _run_direct(chat_id, text, stop_event=stop_event)
         except Exception as inner_exc:
             print(f"[Telegram {chat_id}] Direct run error: {inner_exc}")
             send_telegram_message(chat_id, f"[ERROR] {inner_exc}")
+        finally:
+            if stop_event is not None and direct_stop_events.get(chat_id) is stop_event:
+                direct_stop_events.pop(chat_id, None)
     except Exception as exc:
         print(f"[Telegram {chat_id}] Task error: {exc}")
         send_telegram_message(chat_id, f"[ERROR] {exc}")
@@ -176,18 +194,17 @@ def main() -> None:
                 send_telegram_message(chat_id, "Started a new conversation.")
                 continue
             if text.lower() == "/stop":
-                run_id = active_runs.get(chat_id)
-                if run_id:
-                    try:
-                        requests.post(f"{SERVER_URL}/api/runs/{run_id}/stop", timeout=5)
-                        send_telegram_message(chat_id, "Stopping current task...")
-                    except Exception as exc:
-                        send_telegram_message(chat_id, f"Could not stop: {exc}")
+                if active_runs.get(chat_id) or chat_id in direct_stop_events:
+                    _cancel_previous_task(chat_id)
+                    send_telegram_message(chat_id, "Stopping current task...")
                 else:
                     send_telegram_message(chat_id, "No active task running.")
                 continue
 
-            threading.Thread(target=handle_task, args=(chat_id, text), daemon=True).start()
+            _cancel_previous_task(chat_id)
+            stop_event = threading.Event()
+            direct_stop_events[chat_id] = stop_event
+            threading.Thread(target=handle_task, args=(chat_id, text, stop_event), daemon=True).start()
 
 
 if __name__ == "__main__":

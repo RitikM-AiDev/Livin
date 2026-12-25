@@ -162,7 +162,14 @@ def _start_automation_run(
         for existing_id, existing in active_runs.items():
             if existing.get("status") == "running" and not existing["stopEvent"].is_set():
                 existing["stopEvent"].set()
-                print(f"[Server] Stopping previous active run {existing_id} before starting {run_id}.")
+                existing["status"] = "stopped"
+                _push_run_event(existing, {
+                    "type": "stopped",
+                    "status": "stopped",
+                    "message": "Cancelled by a newer task.",
+                    "timestamp": _now_iso(),
+                })
+                print(f"[Server] Cancelled previous active run {existing_id} for new run {run_id}.")
         active_runs[run_id] = run
 
     def on_event(event: dict):
