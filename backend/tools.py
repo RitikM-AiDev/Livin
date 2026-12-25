@@ -383,8 +383,181 @@ else:
     def _is_wayland() -> bool:
         return bool(os.environ.get("WAYLAND_DISPLAY")) or os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland"
 
+    def _uri_to_local_path(uri: str) -> str:
+        """Convert a file:// URI returned by XDG Portal to a decoded local filesystem path."""
+        from urllib.parse import unquote, urlparse
+        from urllib.request import url2pathname
+        parsed = urlparse(uri)
+        if parsed.scheme and parsed.scheme != "file":
+            raise RuntimeError(f"Unsupported screenshot URI scheme: {parsed.scheme}")
+        return url2pathname(unquote(parsed.path))
+
+    def _image_file_to_png_bytes(path: str) -> bytes:
+        """Read an image file returned by the portal and return valid PNG bytes."""
+        import io
+        from PIL import Image
+        if not os.path.exists(path) or os.path.getsize(path) == 0:
+            raise RuntimeError(f"Portal screenshot file missing or empty: {path}")
+        with Image.open(path) as img:
+            buf = io.BytesIO()
+            img.convert("RGB").save(buf, format="PNG")
+            return buf.getvalue()
+
+    async def _xdg_portal_screenshot_async(timeout: float = 15.0, interactive: bool = False) -> bytes:
+        """Capture full screen asynchronously via org.freedesktop.portal.Screenshot over D-Bus."""
+        if not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+            # Some sessions still expose $XDG_RUNTIME_DIR/bus without the env var set
+            runtime_dir = os.environ.get("XDG_RUNTIME_DIR", "")
+            bus_path = os.path.join(runtime_dir, "bus") if runtime_dir else ""
+            if not (bus_path and os.path.exists(bus_path)):
+                raise RuntimeError("D-Bus session bus is unavailable (DBUS_SESSION_BUS_ADDRESS not set).")
+
+        import asyncio
+        import uuid
+        try:
+            from dbus_next import Message, MessageType, Variant
+            from dbus_next.aio import MessageBus
+        except ImportError as exc:
+            raise RuntimeError("dbus-next is not installed (optional dependency for XDG Desktop Portal).") from exc
+
+        bus = await MessageBus().connect()
+        try:
+            unique_name = bus.unique_name.lstrip(":").replace(".", "_")
+            token = f"livin_{uuid.uuid4().hex}"
+            expected_handle = f"/org/freedesktop/portal/desktop/request/{unique_name}/{token}"
+            active_handles = {expected_handle}
+
+            loop = asyncio.get_running_loop()
+            response_future: asyncio.Future = loop.create_future()
+
+            def _on_signal(msg):
+                if (
+                    msg.message_type == MessageType.SIGNAL
+                    and msg.interface == "org.freedesktop.portal.Request"
+                    and msg.member == "Response"
+                    and msg.path in active_handles
+                    and not response_future.done()
+                ):
+                    response_future.set_result(msg.body)
+                return False
+
+            bus.add_message_handler(_on_signal)
+
+            # Subscribe to Request.Response BEFORE calling Screenshot() to prevent race conditions.
+            match_rule = (
+                "type='signal',"
+                "interface='org.freedesktop.portal.Request',"
+                "member='Response',"
+                "sender='org.freedesktop.portal.Desktop'"
+            )
+            add_match = await bus.call(
+                Message(
+                    destination="org.freedesktop.DBus",
+                    path="/org/freedesktop/DBus",
+                    interface="org.freedesktop.DBus",
+                    member="AddMatch",
+                    signature="s",
+                    body=[match_rule],
+                )
+            )
+            if add_match.message_type == MessageType.ERROR:
+                raise RuntimeError(f"D-Bus AddMatch failed: {add_match.body}")
+
+            # Invoke org.freedesktop.portal.Screenshot.Screenshot(parent_window, options)
+            call_msg = Message(
+                destination="org.freedesktop.portal.Desktop",
+                path="/org/freedesktop/portal/desktop",
+                interface="org.freedesktop.portal.Screenshot",
+                member="Screenshot",
+                signature="sa{sv}",
+                body=[
+                    "",
+                    {
+                        "handle_token": Variant("s", token),
+                        "interactive": Variant("b", bool(interactive)),
+                    },
+                ],
+            )
+            reply = await asyncio.wait_for(bus.call(call_msg), timeout=min(5.0, timeout))
+            if reply.message_type == MessageType.ERROR:
+                err_name = reply.error_name or "DBusError"
+                err_detail = reply.body[0] if reply.body else ""
+                raise RuntimeError(f"XDG Portal Screenshot call failed ({err_name}): {err_detail}")
+
+            if reply.body and isinstance(reply.body[0], str):
+                active_handles.add(reply.body[0])
+
+            # Wait for the user/compositor Response signal.
+            code, results = await asyncio.wait_for(response_future, timeout=timeout)
+            if code == 1:
+                raise RuntimeError("XDG Portal screenshot cancelled by user.")
+            if code != 0:
+                raise RuntimeError(f"XDG Portal screenshot denied or failed (response code {code}).")
+
+            uri_val = results.get("uri") if isinstance(results, dict) else None
+            uri = uri_val.value if hasattr(uri_val, "value") else uri_val
+            if not isinstance(uri, str) or not uri.strip():
+                raise RuntimeError("XDG Portal returned no screenshot URI.")
+
+            file_path = _uri_to_local_path(uri.strip())
+            try:
+                return _image_file_to_png_bytes(file_path)
+            finally:
+                # Only remove files created in the system temp directory.
+                try:
+                    tmp_root = os.path.abspath(tempfile.gettempdir())
+                    if os.path.abspath(file_path).startswith(tmp_root + os.sep) and os.path.exists(file_path):
+                        os.unlink(file_path)
+                except Exception:
+                    pass
+        finally:
+            try:
+                bus.disconnect()
+            except Exception:
+                pass
+
+    def _xdg_portal_screenshot_png(timeout: float = 15.0, interactive: bool = False) -> bytes:
+        """Run the async XDG Portal screenshot without blocking an existing event loop."""
+        import asyncio
+        try:
+            asyncio.get_running_loop()
+            in_running_loop = True
+        except RuntimeError:
+            in_running_loop = False
+
+        if not in_running_loop:
+            return asyncio.run(_xdg_portal_screenshot_async(timeout=timeout, interactive=interactive))
+
+        outcome: dict = {}
+
+        def _runner():
+            try:
+                outcome["png"] = asyncio.run(_xdg_portal_screenshot_async(timeout=timeout, interactive=interactive))
+            except Exception as exc:
+                outcome["error"] = exc
+
+        worker = threading.Thread(target=_runner, daemon=True)
+        worker.start()
+        worker.join(timeout=timeout + 2.0)
+        if worker.is_alive():
+            raise TimeoutError("XDG Portal screenshot timed out.")
+        if "error" in outcome:
+            raise outcome["error"]
+        if "png" not in outcome:
+            raise RuntimeError("XDG Portal screenshot returned no data.")
+        return outcome["png"]
+
     def _linux_capture_full_png() -> bytes:
-        """Capture full screen on Linux (Wayland or X11) using native OS tools first."""
+        """Capture full screen on Linux (Wayland or X11): XDG Desktop Portal first, then native fallbacks."""
+        last_err = None
+
+        # 1) Primary: XDG Desktop Portal (desktop-agnostic, works on Wayland & X11)
+        try:
+            return _xdg_portal_screenshot_png(timeout=15.0, interactive=False)
+        except Exception as exc:
+            last_err = f"XDG Portal: {exc}"
+
+        # 2) Fallback CLI utilities in exact Wayland / X11 priority order
         fd, tmp_path = tempfile.mkstemp(suffix=".png", prefix="livin_cap_")
         os.close(fd)
         try:
@@ -403,33 +576,36 @@ else:
                     cmds.append(["import", "-window", "root", tmp_path])
                 if shutil.which("gnome-screenshot"):
                     cmds.append(["gnome-screenshot", "-f", tmp_path])
-                if shutil.which("grim"):
-                    cmds.append(["grim", tmp_path])
 
-            last_err = None
             for cmd in cmds:
                 try:
                     res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=10)
                     if res.returncode == 0 and os.path.exists(tmp_path) and os.path.getsize(tmp_path) > 0:
                         with open(tmp_path, "rb") as f:
                             return f.read()
-                    last_err = res.stderr.decode("utf-8", errors="replace").strip()
+                    err_text = res.stderr.decode("utf-8", errors="replace").strip()
+                    if err_text:
+                        last_err = f"{cmd[0]}: {err_text}"
                 except Exception as exc:
-                    last_err = str(exc)
+                    last_err = f"{cmd[0]}: {exc}"
 
-            # Fallback to lazy PyAutoGUI (X11 only)
-            try:
-                import io
-                img = _get_pyautogui().screenshot()
-                buf = io.BytesIO()
-                img.save(buf, format="PNG")
-                return buf.getvalue()
-            except Exception as exc:
-                hint = (
-                    "Install 'gnome-screenshot' (or 'grim' on Wayland / 'scrot' on X11): "
-                    "sudo apt install gnome-screenshot xdotool wl-clipboard xclip"
-                )
-                raise RuntimeError(f"Linux screenshot failed ({last_err or exc}). {hint}") from exc
+            # 3) Final fallback (X11 only): lazy PyAutoGUI
+            if not _is_wayland():
+                try:
+                    import io
+                    img = _get_pyautogui().screenshot()
+                    buf = io.BytesIO()
+                    img.save(buf, format="PNG")
+                    return buf.getvalue()
+                except Exception as exc:
+                    last_err = f"pyautogui: {exc}"
+
+            hint = (
+                "Install xdg-desktop-portal + a desktop backend (e.g., xdg-desktop-portal-gtk, "
+                "xdg-desktop-portal-gnome, xdg-desktop-portal-kde, or xdg-desktop-portal-hyprland), "
+                "or a fallback utility (grim / gnome-screenshot / spectacle on Wayland; scrot / imagemagick on X11)."
+            )
+            raise RuntimeError(f"Linux screenshot failed ({last_err}). {hint}")
         finally:
             try:
                 if os.path.exists(tmp_path):
