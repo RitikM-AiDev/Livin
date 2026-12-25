@@ -29,7 +29,7 @@ if not TOKEN:
     )
 
 URL = f"https://api.telegram.org/bot{TOKEN}"
-SERVER_URL = os.getenv("LIVIN_SERVER_URL", "http://127.0.0.1:8000").rstrip("/")
+SERVER_URL = os.getenv("LIVIN_SERVER_URL", "http://127.0.0.1:47321").rstrip("/")
 
 chat_conversations: dict[int, str] = {}
 active_runs: dict[int, str] = {}

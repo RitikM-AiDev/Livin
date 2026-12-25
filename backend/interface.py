@@ -18,7 +18,7 @@ from textual.widgets.option_list import Option
 BACKEND_DIR = Path(__file__).resolve().parent
 SERVER_SCRIPT = BACKEND_DIR / "server.py"
 SERVER_LOG = BACKEND_DIR.parent / ".livin_data" / "server.log"
-SERVER_PORT = int(os.getenv("LIVIN_PORT", "8000"))
+SERVER_PORT = int(os.getenv("LIVIN_PORT", "47321"))
 SERVER_URL = os.getenv("LIVIN_SERVER_URL", f"http://127.0.0.1:{SERVER_PORT}").rstrip("/")
 
 from setup_store import (

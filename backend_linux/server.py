@@ -34,7 +34,7 @@ TELEGRAM_CANDIDATES = (
     PROJECT_ROOT / "telegram" / "telegram.py",
     PROJECT_ROOT / "telegram.py",
 )
-PORT = int(os.getenv("LIVIN_PORT", "8000"))
+PORT = int(os.getenv("LIVIN_PORT", "47321"))
 
 history_lock = threading.RLock()
 runs_lock = threading.RLock()
