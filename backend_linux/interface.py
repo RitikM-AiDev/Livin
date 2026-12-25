@@ -51,11 +51,13 @@ PROVIDER_LABELS = {
     "openai": "OpenAI",
     "claude": "Anthropic Claude",
     "openrouter": "OpenRouter",
+    "serper": "Serper.dev (optional)",
 }
+OPTIONAL_API_PROVIDERS = ("serper",)
 
 COMMANDS = {
     "/help": "show all commands",
-    "/apikeys": "add / update API keys (Gemini, Groq, Grok, OpenAI, Claude, OpenRouter)",
+    "/apikeys": "add / update API keys (Gemini, Groq, Grok, OpenAI, Claude, OpenRouter, Serper)",
     "/teleConnect": "start & connect the Telegram bot server",
     "/status": "check agent & saved setup",
     "/pair": "update Telegram bot URL & token",
@@ -143,7 +145,7 @@ class LivinApp(App):
         if sys.platform == "win32":
             kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
-            self.server_proc = subprocess.Popen([sys.executable, str(SERVER_SCRIPT)], **kwargs)
+            self.server_proc = subprocess.Popen([sys.executable, "-u", str(SERVER_SCRIPT)], **kwargs)
             self.log_line(f"[{GOLD}]…[/] Starting backend server ({SERVER_URL})...")
             threading.Thread(target=self._wait_for_server, daemon=True).start()
         except Exception as exc:
@@ -264,6 +266,11 @@ class LivinApp(App):
                             self.log_line,
                             f"  [{RED}]![/] {escape(str(ev.get('message')))}",
                         )
+                    elif etype in ("info", "waiting", "stopped"):
+                        self.call_from_thread(
+                            self.log_line,
+                            f"  [{MUTED}]{escape(str(ev.get('message') or etype))}[/]",
+                        )
                     elif etype == "done":
                         status = ev.get("status", "completed")
                         msg = ev.get("message") or ""
@@ -290,16 +297,18 @@ class LivinApp(App):
         inp.password = password
         inp.focus()
 
-    def _show_provider_menu(self) -> None:
+    def _show_provider_menu(self, include_optional: bool = True) -> None:
         menu = self.query_one("#menu", OptionList)
         menu.clear_options()
         active = get_active_provider()
         statuses = get_all_stored_api_keys()
-        for idx, p in enumerate(SUPPORTED_API_PROVIDERS, start=1):
+        providers = list(SUPPORTED_API_PROVIDERS) + (list(OPTIONAL_API_PROVIDERS) if include_optional else [])
+        for idx, p in enumerate(providers, start=1):
             label = PROVIDER_LABELS.get(p, p)
-            badge = "saved" if statuses.get(p) else "missing"
+            is_saved = bool(get_stored_api_key(p)) if p in OPTIONAL_API_PROVIDERS else statuses.get(p, False)
+            badge = "saved" if is_saved else ("optional" if p in OPTIONAL_API_PROVIDERS else "missing")
             star = " (active)" if p == active else ""
-            menu.add_option(Option(f"{idx}. {p:<11} {label:<18} [{badge}]{star}", id=f"provider:{p}"))
+            menu.add_option(Option(f"{idx}. {p:<11} {label:<22} [{badge}]{star}", id=f"provider:{p}"))
         menu.display = True
         menu.highlighted = 0
 
@@ -309,29 +318,35 @@ class LivinApp(App):
         heading = "Step 5: Select One API Key Provider to Set Up" if is_initial else "API Keys Manager"
         self.log_line(f"\n[b {GOLD}]{heading}[/]")
         self.log_line(f"  [{MUTED}]Stored locally in {escape(str(CONFIG_FILE))}[/]")
-        for idx, p in enumerate(SUPPORTED_API_PROVIDERS, start=1):
+        providers = list(SUPPORTED_API_PROVIDERS) + ([] if is_initial else list(OPTIONAL_API_PROVIDERS))
+        for idx, p in enumerate(providers, start=1):
             label = PROVIDER_LABELS.get(p, p)
-            is_saved = statuses.get(p, False)
-            state_txt = f"[{GREEN}]saved[/]" if is_saved else f"[{RED}]missing[/]"
+            if p in OPTIONAL_API_PROVIDERS:
+                is_saved = bool(get_stored_api_key(p))
+                state_txt = f"[{GREEN}]saved[/]" if is_saved else f"[{MUTED}]optional[/]"
+            else:
+                is_saved = statuses.get(p, False)
+                state_txt = f"[{GREEN}]saved[/]" if is_saved else f"[{RED}]missing[/]"
             active_tag = f" [{GOLD}]← active[/]" if p == active else ""
-            self.log_line(f"  [{GOLD}]{idx}.[/] [b]{p:<11}[/] [{MUTED}]{label:<18}[/] {state_txt}{active_tag}")
+            self.log_line(f"  [{GOLD}]{idx}.[/] [b]{p:<11}[/] [{MUTED}]{label:<22}[/] {state_txt}{active_tag}")
         if is_initial:
             self.log_line(f"  [{MUTED}]Use ↑↓ + Enter or type 1-6 / provider name to choose one:[/]")
             self._set_input_prompt("Select provider (1-6 or name: gemini, groq, grok, openai, claude, openrouter)", password=False)
         else:
-            self.log_line(f"  [{MUTED}]Use ↑↓ + Enter or type 1-6 / provider name to update (or 'done' / Esc to close):[/]")
-            self._set_input_prompt("Select provider to update (1-6, name, or 'done')", password=False)
-        self._show_provider_menu()
+            self.log_line(f"  [{MUTED}]Use ↑↓ + Enter or type 1-7 / provider name to update (or 'done' / Esc to close):[/]")
+            self._set_input_prompt("Select provider to update (1-7, name, or 'done')", password=False)
+        self._show_provider_menu(include_optional=not is_initial)
 
     def _resolve_provider_choice(self, raw: str) -> str | None:
         cleaned = raw.strip().lower()
         if cleaned.startswith("provider:"):
             cleaned = cleaned.split(":", 1)[1]
+        all_providers = list(SUPPORTED_API_PROVIDERS) + list(OPTIONAL_API_PROVIDERS)
         if cleaned.isdigit():
             idx = int(cleaned) - 1
-            if 0 <= idx < len(SUPPORTED_API_PROVIDERS):
-                return SUPPORTED_API_PROVIDERS[idx]
-        if cleaned in SUPPORTED_API_PROVIDERS:
+            if 0 <= idx < len(all_providers):
+                return all_providers[idx]
+        if cleaned in all_providers:
             return cleaned
         return None
 
@@ -486,7 +501,10 @@ class LivinApp(App):
                 return
             prov = self.selected_provider or "gemini"
             save_api_key(prov, key)
-            self.log_line(f"[{GREEN}]✓[/] {escape(PROVIDER_LABELS.get(prov, prov))} API key saved & set as active provider.")
+            if prov in OPTIONAL_API_PROVIDERS:
+                self.log_line(f"[{GREEN}]✓[/] {escape(PROVIDER_LABELS.get(prov, prov))} key saved locally.")
+            else:
+                self.log_line(f"[{GREEN}]✓[/] {escape(PROVIDER_LABELS.get(prov, prov))} API key saved & set as active provider.")
             self.selected_provider = None
             self.setup_queue.pop(0)
             self._prompt_next_setup_step()
@@ -514,6 +532,8 @@ class LivinApp(App):
         for p, is_saved in get_all_stored_api_keys().items():
             mark = f" [{GOLD}](active)[/]" if p == active else ""
             self.log_line(f"    {p:<12} [{GREEN if is_saved else MUTED}]{'saved' if is_saved else 'not set'}[/]{mark}")
+        serper_saved = bool(get_stored_api_key("serper"))
+        self.log_line(f"    {'serper':<12} [{GREEN if serper_saved else MUTED}]{'saved' if serper_saved else 'optional (not set)'}[/]")
 
     def on_input_changed(self, event: Input.Changed) -> None:
         if self.setup_step in ("api_key_setup", "apikeys_select"):

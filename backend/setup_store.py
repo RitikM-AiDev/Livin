@@ -36,7 +36,8 @@ def save_api_key(provider: str, api_key: str) -> dict:
         raise ValueError("API key cannot be empty")
     _ensure_dir()
     cfg = load_config()
-    cfg["provider"] = key
+    if key != "serper":
+        cfg["provider"] = key
     cfg.setdefault("api_keys", {})[key] = cleaned
     cfg["updated_at"] = _now_iso()
     CONFIG_FILE.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
