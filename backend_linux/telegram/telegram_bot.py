@@ -163,13 +163,21 @@ def _run_via_server(chat_id: int, text: str) -> None:
         if active_runs.get(chat_id) == run_id:
             active_runs.pop(chat_id, None)
 
-    body = final_message or last_reason or "Task finished."
+    body = final_message or last_reason or "Task completed successfully."
     if final_status == "completed":
-        reply = f"Completed:\n\n{body}"
+        reply = f"✅ Completed:\n\n{body}"
     else:
         reply = f"[{final_status.upper()}]\n\n{body}"
     print(f"[Telegram {chat_id}] {reply}")
     send_telegram_message(chat_id, reply)
+    try:
+        requests.post(
+            f"{SERVER_URL}/api/telegram/incoming",
+            json={"chatId": chat_id, "text": reply},
+            timeout=2,
+        )
+    except requests.RequestException:
+        pass
 
 
 def _run_direct(chat_id: int, text: str, stop_event: threading.Event) -> None:
