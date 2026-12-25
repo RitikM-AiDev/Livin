@@ -40,6 +40,60 @@ history_lock = threading.RLock()
 runs_lock = threading.RLock()
 desktop_run_lock = threading.Lock()
 active_runs: dict[str, dict] = {}
+telegram_lock = threading.RLock()
+telegram_proc: subprocess.Popen | None = None
+
+
+def _is_telegram_running() -> bool:
+    with telegram_lock:
+        return telegram_proc is not None and telegram_proc.poll() is None
+
+
+def _start_telegram_bot_managed() -> dict:
+    global telegram_proc
+    with telegram_lock:
+        if telegram_proc is not None and telegram_proc.poll() is None:
+            return {"ok": True, "running": True, "pid": telegram_proc.pid, "status": "already_running"}
+        for script in TELEGRAM_CANDIDATES:
+            if script.exists():
+                telegram_proc = subprocess.Popen(
+                    [sys.executable, str(script)],
+                    cwd=str(BASE_DIR),
+                )
+                print(f"Telegram bot activated: {script} (pid={telegram_proc.pid})")
+                return {"ok": True, "running": True, "pid": telegram_proc.pid, "script": str(script)}
+        return {"ok": False, "running": False, "error": "telegram_bot.py not found."}
+
+
+def _stop_telegram_bot_managed() -> dict:
+    global telegram_proc
+    with telegram_lock:
+        proc = telegram_proc
+        telegram_proc = None
+    if proc is not None and proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    return {"ok": True, "running": False}
+
+
+def _stop_all_runs() -> list[str]:
+    stopped = []
+    with runs_lock:
+        for rid, run in active_runs.items():
+            if run.get("status") == "running" or not run["stopEvent"].is_set():
+                run["stopEvent"].set()
+                run["status"] = "stopped"
+                _push_run_event(run, {
+                    "type": "stopped",
+                    "status": "stopped",
+                    "message": "Stopped by /stop command.",
+                    "timestamp": _now_iso(),
+                })
+                stopped.append(rid)
+    return stopped
 
 
 def _now_iso() -> str:
@@ -324,7 +378,14 @@ class LivinHandler(BaseHTTPRequestHandler):
                 "ok": True,
                 "defaultProvider": llm_.PROVIDER,
                 "activeRunIds": running,
+                "telegramRunning": _is_telegram_running(),
             })
+
+        if path == "/api/telegram/status":
+            with telegram_lock:
+                running = telegram_proc is not None and telegram_proc.poll() is None
+                pid = telegram_proc.pid if running else None
+            return self._send_json({"ok": True, "running": running, "pid": pid})
 
         if path == "/api/providers":
             return self._send_json({
@@ -531,6 +592,18 @@ class LivinHandler(BaseHTTPRequestHandler):
                 "title": convo["title"],
             }, HTTPStatus.ACCEPTED)
 
+        if path == "/api/telegram/start":
+            res = _start_telegram_bot_managed()
+            code = HTTPStatus.OK if res.get("ok") else HTTPStatus.NOT_FOUND
+            return self._send_json(res, code)
+
+        if path == "/api/telegram/stop":
+            return self._send_json(_stop_telegram_bot_managed())
+
+        if path == "/api/runs/stop-all":
+            stopped = _stop_all_runs()
+            return self._send_json({"ok": True, "stoppedRunIds": stopped})
+
         if path.startswith("/api/runs/") and path.endswith("/stop"):
             run_id = path.split("/")[3]
             with runs_lock:
@@ -538,6 +611,13 @@ class LivinHandler(BaseHTTPRequestHandler):
                 if run is None:
                     return self._send_json({"error": "Run not found"}, HTTPStatus.NOT_FOUND)
                 run["stopEvent"].set()
+                run["status"] = "stopped"
+                _push_run_event(run, {
+                    "type": "stopped",
+                    "status": "stopped",
+                    "message": "Stopped by user.",
+                    "timestamp": _now_iso(),
+                })
             return self._send_json({"ok": True, "runId": run_id})
 
         return self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
@@ -594,21 +674,18 @@ def _start_telegram_bot():
 
 
 def main():
-    telegram_proc = _start_telegram_bot()
+    # Telegram bot stays OFF by default until started via /teleConnect (POST /api/telegram/start).
     server = ThreadingHTTPServer(("127.0.0.1", PORT), LivinHandler)
     print(f"Livin backend server running at http://127.0.0.1:{PORT}")
+    print("Telegram bot is OFF by default. Run /teleConnect to start it.")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nShutting down server...")
     finally:
+        _stop_all_runs()
+        _stop_telegram_bot_managed()
         server.server_close()
-        if telegram_proc is not None and telegram_proc.poll() is None:
-            telegram_proc.terminate()
-            try:
-                telegram_proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                telegram_proc.kill()
 
 
 if __name__ == "__main__":

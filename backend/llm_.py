@@ -17,7 +17,9 @@ from PIL import Image, ImageDraw
 from routers import chat_completion
 from setup_store import ensure_setup_gui, has_screen_permission
 from tools import (
+    change_coordinates,
     click,
+    double_click,
     drag,
     get_cursor_position,
     get_display_session,
@@ -165,6 +167,8 @@ AVAILABLE_ACTIONS = {
     "click": click,
     "left_click": left_click,
     "right_click": right_click,
+    "double_click": double_click,
+    "change_coordinates": change_coordinates,
     "move_cursor": move_cursor,
     "maximize_active_window": maximize_active_window,
     "reveal_taskbar": reveal_taskbar,
@@ -199,6 +203,7 @@ HUMAN-LIKE REASONING:
   - Execute ONE subtask at a time. On the next screenshot, clearly verify that the current subtask succeeded before moving to the next subtask.
 - FILE SELECTION & DOWNLOAD ACCURACY (NEVER SEND WRONG FILES OR RE-DOWNLOAD):
   - When picking a file in Downloads, File Explorer, or any Open/Upload/Attach dialog, ALWAYS click the file ONCE to select/highlight it, visually verify its exact name and extension (e.g. .pdf vs .docx) match the required file, and ONLY then click Open / Upload / Send. Never click or send the wrong file!
+  - If the user specifies an EXACT file or folder location/name, use the file manager's **search bar** to search for that exact document name, single-click to select & verify it, and use **double_click** when opening it.
   - VERIFY DOWNLOADS FIRST: Before clicking any Download button again, check the browser's download bar/icon or the Downloads folder to verify whether the file has already downloaded (or is still in progress). If it is still downloading, wait ("wait") until it finishes; once verified as downloaded, use that file directly—NEVER re-download an already-downloaded file!
 - ALWAYS inspect the ENTIRE current screenshot first—open windows, desktop icons, modals, active inputs, and status—before deciding your next step.
 - Do not launch a new application instance unnecessarily if it is already open on screen.
@@ -229,6 +234,9 @@ AVAILABLE FUNCTIONS (use exact function_name and params keys):
 - move_cursor: {"function_name": "move_cursor", "coord_space": "normalized", "bbox": [left, top, right, bottom]}
 - maximize_active_window: {"function_name": "maximize_active_window", "params": {}} (maximizes/expands the active window)
 - click: {"function_name": "click", "coord_space": "normalized", "bbox": [left, top, right, bottom], "params": {"button": "left"}}
+- double_click: {"function_name": "double_click", "coord_space": "normalized", "bbox": [left, top, right, bottom], "params": {"button": "left"}} (use to open documents, applications, folders, or images)
+- change_coordinates: {"function_name": "change_coordinates", "params": {"dx": 10, "dy": -6, "click_after": true}} (when the cursor/red crosshair is ALREADY very close to the target UI element, nudge it by relative pixel offset dx, dy -> new position is x+dx, y+dy!)
+- drag: {"function_name": "drag", "coord_space": "normalized", "params": {"start_x": 100, "start_y": 100, "end_x": 500, "end_y": 400, "duration": 0.8}}
 - type_text: {"function_name": "type_text", "params": {"text": "short single-line text only (NEVER for code)"}}
 - paste_text: {"function_name": "paste_text", "params": {"text": "multi-line code or long text", "replace": true}}
 - copy_to_clipboard: {"function_name": "copy_to_clipboard", "params": {"text": "multi-line code to copy without pressing Ctrl+V"}}
@@ -706,7 +714,7 @@ def resolve_action_coordinates(
     """
     function_name = action.get("function_name")
     if function_name not in (
-        "click", "left_click", "right_click", "move_cursor",
+        "click", "left_click", "right_click", "double_click", "move_cursor",
         "drag", "paint_tool", "scroll", "screenshot", "record_screen",
     ):
         return dict(action.get("params", {}))
@@ -1472,7 +1480,7 @@ RULES:
                     if function_name == "serper_search":
                         resolved_action["result"] = action_result
                 executed_actions.append(resolved_action)
-                if function_name in ("click", "left_click", "right_click", "move_cursor") and "x" in params and "y" in params:
+                if function_name in ("click", "left_click", "right_click", "double_click", "move_cursor") and "x" in params and "y" in params:
                     if COORD_DEBUG:
                         print(f"[COORD_DEBUG] actual_cursor_after={get_cursor_position()} target=({params['x']}, {params['y']})")
                     sw = max(1, dimensions["screen_width"])

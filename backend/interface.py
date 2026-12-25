@@ -56,9 +56,10 @@ PROVIDER_LABELS = {
 COMMANDS = {
     "/help": "show all commands",
     "/apikeys": "add / update API keys (Gemini, Groq, Grok, OpenAI, Claude, OpenRouter)",
+    "/teleConnect": "start & connect the Telegram bot server",
     "/status": "check agent & saved setup",
     "/pair": "update Telegram bot URL & token",
-    "/stop": "stop the currently running task",
+    "/stop": "cancel & stop ALL current and previous tasks",
     "/new": "clear the screen",
     "/exit": "quit & stop server",
 }
@@ -163,7 +164,7 @@ class LivinApp(App):
                     pass
                 return
             if self._is_server_alive():
-                self.call_from_thread(self.log_line, f"[{GREEN}]✓[/] Backend server & Telegram bot running at {SERVER_URL}")
+                self.call_from_thread(self.log_line, f"[{GREEN}]✓[/] Backend server running at {SERVER_URL} (Telegram OFF — type /teleConnect to start)")
                 return
             time.sleep(0.3)
         self.call_from_thread(self.log_line, f"[{GOLD}]![/] Backend server is taking longer than expected to respond.")
@@ -496,6 +497,15 @@ class LivinApp(App):
         self.log_line(f"  Telegram URL:       [{GREEN if tg_url else RED}]{escape(tg_url) if tg_url else 'missing'}[/]")
         alive = self._is_server_alive()
         self.log_line(f"  Backend server:     [{GREEN if alive else RED}]{'running' if alive else 'stopped'}[/] ({SERVER_URL})")
+        tg_state = "off (type /teleConnect)"
+        if alive:
+            try:
+                tg_info = requests.get(f"{SERVER_URL}/api/telegram/status", timeout=2).json()
+                tg_state = f"running (pid={tg_info.get('pid')})" if tg_info.get("running") else "off (type /teleConnect)"
+            except Exception:
+                tg_state = "unknown"
+        tg_color = GREEN if tg_state.startswith("running") else MUTED
+        self.log_line(f"  Telegram bot:       [{tg_color}]{escape(tg_state)}[/]")
         active = get_active_provider()
         self.log_line(f"  Active provider:    [{GOLD}]{escape(active) if active else 'none'}[/]")
         for p, is_saved in get_all_stored_api_keys().items():
@@ -555,6 +565,33 @@ class LivinApp(App):
             return
         self.run_command(event.option.id)
 
+    def _connect_telegram(self) -> None:
+        self._ensure_server_running()
+        self.log_line(f"[{GOLD}]…[/] Connecting Telegram bot...")
+        def _worker():
+            for _ in range(30):
+                if self._is_server_alive():
+                    break
+                time.sleep(0.3)
+            if not self._is_server_alive():
+                self.call_from_thread(self.log_line, f"[{RED}]✗[/] Backend server is not reachable at {SERVER_URL}.")
+                return
+            try:
+                res = requests.post(f"{SERVER_URL}/api/telegram/start", timeout=10).json()
+                if res.get("ok"):
+                    self.call_from_thread(
+                        self.log_line,
+                        f"[{GREEN}]✓[/] Telegram bot connected & polling (pid={res.get('pid')}).",
+                    )
+                else:
+                    self.call_from_thread(
+                        self.log_line,
+                        f"[{RED}]✗[/] Telegram bot failed to start: {escape(str(res.get('error')))}",
+                    )
+            except Exception as exc:
+                self.call_from_thread(self.log_line, f"[{RED}]✗[/] /teleConnect error: {escape(str(exc))}")
+        threading.Thread(target=_worker, daemon=True).start()
+
     def run_command(self, command: str) -> None:
         if command == "/exit":
             self._stop_server()
@@ -565,23 +602,27 @@ class LivinApp(App):
             self.convo_id = None
             return
         if command == "/stop":
-            if self.active_run_id:
-                try:
-                    requests.post(f"{SERVER_URL}/api/runs/{self.active_run_id}/stop", timeout=3)
-                    self.log_line(f"[{GOLD}]…[/] Stopping task {self.active_run_id[:8]}...")
-                except Exception as exc:
-                    self.log_line(f"[{RED}]✗[/] Could not stop task: {escape(str(exc))}")
-            else:
-                self.log_line(f"[{MUTED}]No active task running.[/]")
+            try:
+                res = requests.post(f"{SERVER_URL}/api/runs/stop-all", timeout=5)
+                if res.ok:
+                    ids = res.json().get("stoppedRunIds", [])
+                    self.active_run_id = None
+                    self.log_line(f"[{GREEN}]✓[/] Stopped all tasks ({len(ids)} cancelled).")
+                else:
+                    self.log_line(f"[{RED}]✗[/] Could not stop tasks (HTTP {res.status_code}).")
+            except Exception as exc:
+                self.log_line(f"[{RED}]✗[/] Could not reach server to stop tasks: {escape(str(exc))}")
             return
         if self._check_and_start_setup():
             return
         self.log_line(f"\n[{GOLD}]❯[/] {escape(command)}")
         if command == "/help":
             for name, what in COMMANDS.items():
-                self.log_line(f"  [{GOLD}]{name:<10}[/][{MUTED}]{what}[/]")
+                self.log_line(f"  [{GOLD}]{name:<13}[/][{MUTED}]{what}[/]")
         elif command == "/apikeys":
             self._check_and_start_setup(force_steps=["apikeys_select"])
+        elif command == "/teleConnect":
+            self._connect_telegram()
         elif command == "/status":
             self._print_status()
         elif command == "/pair":

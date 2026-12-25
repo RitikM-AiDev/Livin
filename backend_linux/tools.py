@@ -124,6 +124,38 @@ def right_click(x: float, y: float, delay: float = 0.5) -> None:
     click(x, y, button="right", delay=delay)
 
 
+def double_click(x: float, y: float, button: str = "left", interval: float = 0.08) -> None:
+    """Move cursor to (x, y) and double-click to open documents, applications, folders, or images."""
+    width, height = get_screen_size()
+    tx = max(0.0, min(float(width - 1), float(x)))
+    ty = max(0.0, min(float(height - 1), float(y)))
+    with mouse_lock:
+        pg = _get_pyautogui()
+        pg.moveTo(tx, ty, duration=0.25)
+        time.sleep(0.2)
+        if not _ydotool_click(button):
+            pg.click(button=button)
+        time.sleep(max(0.03, float(interval)))
+        if not _ydotool_click(button):
+            pg.click(button=button)
+
+
+def change_coordinates(dx: float = 0, dy: float = 0, click_after: bool = False, button: str = "left") -> dict:
+    """Nudge cursor by relative offset (dx, dy) from current position: (x+dx, y+dy)."""
+    cur = get_cursor_position()
+    if cur is None:
+        raise RuntimeError("Could not read current cursor position.")
+    sw, sh = get_screen_size()
+    nx = max(0, min(sw - 1, int(round(cur[0] + dx))))
+    ny = max(0, min(sh - 1, int(round(cur[1] + dy))))
+    move_cursor(nx, ny, duration=0.15)
+    if click_after:
+        time.sleep(0.15)
+        if not _ydotool_click(button):
+            _get_pyautogui().click(button=button)
+    return {"old": [cur[0], cur[1]], "new": [nx, ny], "dx": int(round(dx)), "dy": int(round(dy)), "clicked": bool(click_after)}
+
+
 def _interpolate_points(points, step_px: float = 4.0):
     out = [points[0]]
     for (x0, y0), (x1, y1) in zip(points[:-1], points[1:]):
@@ -252,7 +284,22 @@ def press_key(key, delay: float = 0.05) -> None:
 
 
 def press_keys(*keys, delay: float = 0.05) -> None:
-    raise RuntimeError("Shortcut keys (press_keys) are disabled on Linux. Click the visible UI button, icon, tab, or menu instead.")
+    names = [_vk_to_name(k) for k in keys]
+    # Allow ONLY Ctrl+T on Linux for opening a new browser tab.
+    if set(names) != {"ctrl", "t"}:
+        raise RuntimeError(
+            "Only Ctrl+T (new browser tab) shortcut is allowed on Linux. "
+            "For everything else, click the visible UI button, icon, tab, or menu."
+        )
+    pg = _get_pyautogui()
+    with mouse_lock:
+        for name in names:
+            pg.keyDown(name)
+        try:
+            time.sleep(delay)
+        finally:
+            for name in reversed(names):
+                pg.keyUp(name)
 
 
 def long_press_key(key, duration: float = 2.0) -> None:
