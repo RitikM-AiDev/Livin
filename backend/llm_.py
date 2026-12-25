@@ -1,6 +1,7 @@
 
 import ast
 import json
+import os
 import platform
 import re
 import sys
@@ -18,6 +19,9 @@ from setup_store import ensure_setup_gui, has_screen_permission
 from tools import (
     click,
     drag,
+    get_cursor_position,
+    get_display_session,
+    get_monitor_origin,
     get_screen_size,
     left_click,
     long_press_key,
@@ -45,6 +49,7 @@ DEFAULT_SCREENSHOT_DIR = Path("C:/Livin") if platform.system() == "Windows" else
 PROVIDER = "gemini"
 MODEL = None
 CURRENT_OS = platform.system()
+COORD_DEBUG = os.getenv("LIVIN_COORD_DEBUG", "0").strip().lower() in ("1", "true", "yes")
 def write_file_content(path: str, content: str):
     with open(path, "w", encoding="utf-8") as f:
         f.write(content)
@@ -337,29 +342,31 @@ Return ONLY valid JSON:
 """
 
 def _draw_normalized_grid(image, last_click_norm: tuple[int, int] | None = None):
-    """Overlay a fine 0-1000 coordinate ruler grid (50-unit minor, 100-unit major) and optional red last-click crosshair."""
+    """Overlay a fine 0-1000 coordinate ruler grid aligned to the exact screenshot pixel space [0, w-1] x [0, h-1]."""
     gridded = image.convert("RGBA")
     overlay = gridded.copy()
     draw = ImageDraw.Draw(overlay)
     w, h = gridded.size
+    max_x = max(1, w - 1)
+    max_y = max(1, h - 1)
     for step in range(50, 1000, 100):
-        x = round((step / 1000.0) * w)
-        y = round((step / 1000.0) * h)
-        draw.line([(x, 0), (x, h)], fill=(0, 255, 255, 32), width=1)
-        draw.line([(0, y), (w, y)], fill=(0, 255, 255, 32), width=1)
+        x = round((step / 1000.0) * max_x)
+        y = round((step / 1000.0) * max_y)
+        draw.line([(x, 0), (x, max_y)], fill=(0, 255, 255, 32), width=1)
+        draw.line([(0, y), (max_x, y)], fill=(0, 255, 255, 32), width=1)
     for step in range(100, 1000, 100):
-        x = round((step / 1000.0) * w)
-        y = round((step / 1000.0) * h)
-        draw.line([(x, 0), (x, h)], fill=(0, 255, 255, 78), width=1)
-        draw.line([(0, y), (w, y)], fill=(0, 255, 255, 78), width=1)
+        x = round((step / 1000.0) * max_x)
+        y = round((step / 1000.0) * max_y)
+        draw.line([(x, 0), (x, max_y)], fill=(0, 255, 255, 78), width=1)
+        draw.line([(0, y), (max_x, y)], fill=(0, 255, 255, 78), width=1)
         draw.rectangle([x + 2, 2, x + 28, 15], fill=(0, 0, 0, 170))
         draw.text((x + 4, 3), str(step), fill=(0, 255, 255, 230))
         draw.rectangle([2, y + 2, 28, y + 15], fill=(0, 0, 0, 170))
         draw.text((4, y + 3), str(step), fill=(0, 255, 255, 230))
     if last_click_norm is not None:
         nx, ny = last_click_norm
-        cx = round((nx / 1000.0) * w)
-        cy = round((ny / 1000.0) * h)
+        cx = round((nx / 1000.0) * max_x)
+        cy = round((ny / 1000.0) * max_y)
         r = 10
         draw.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(255, 50, 50, 240), width=2)
         draw.line([(cx - r - 6, cy), (cx + r + 6, cy)], fill=(255, 50, 50, 240), width=2)
@@ -477,17 +484,24 @@ def capture_screen(
     max_width: int = 1280,
     last_click_norm: tuple[int, int] | None = None,
     image_format: str = "PNG",
+    crop_region: tuple[int, int, int, int] | None = None,
 ):
-    """Capture screen via Win32 GDI strictly in memory without saving to the project folder."""
-    png_bytes = win_screenshot(region=None, save_path=None)
+    """Capture screen strictly in memory and record original, model-input, and desktop-input resolutions separately."""
+    png_bytes = win_screenshot(region=crop_region, save_path=None)
     screenshot = Image.open(BytesIO(png_bytes)).convert("RGB")
+    orig_width, orig_height = screenshot.size
     screen_width, screen_height = get_screen_size()
+    origin_x, origin_y = get_monitor_origin()
+    crop_x, crop_y = (crop_region[0], crop_region[1]) if crop_region else (0, 0)
+    full_orig_width = orig_width if not crop_region else max(orig_width, screen_width)
+    full_orig_height = orig_height if not crop_region else max(orig_height, screen_height)
+
     if max_width and screenshot.width > max_width:
-        scale = max_width / screenshot.width
+        resize_scale = max_width / screenshot.width
         screenshot = screenshot.resize(
-            (max_width, max(1, round(screenshot.height * scale)))
+            (max_width, max(1, round(screenshot.height * resize_scale)))
         )
-    screenshot_width, screenshot_height = screenshot.size
+    model_width, model_height = screenshot.size
     fingerprint = _screen_fingerprint(screenshot)
     gridded = _draw_normalized_grid(screenshot, last_click_norm=last_click_norm)
     buffer = BytesIO()
@@ -499,10 +513,20 @@ def capture_screen(
     image_bytes = buffer.getvalue()
     _cleanup_temp_screenshots()
     dimensions = {
-        "screenshot_width": screenshot_width,
-        "screenshot_height": screenshot_height,
+        "os": platform.system(),
+        "display_session": get_display_session(),
+        "orig_screenshot_width": orig_width,
+        "orig_screenshot_height": orig_height,
+        "full_orig_width": full_orig_width,
+        "full_orig_height": full_orig_height,
+        "screenshot_width": model_width,
+        "screenshot_height": model_height,
         "screen_width": screen_width,
         "screen_height": screen_height,
+        "monitor_origin": [origin_x, origin_y],
+        "crop_offset": [crop_x, crop_y],
+        "display_scale_x": round(full_orig_width / max(1, screen_width), 4),
+        "display_scale_y": round(full_orig_height / max(1, screen_height), 4),
     }
     print("Screen dimensions:", dimensions)
     return image_bytes, dimensions, fingerprint
@@ -514,34 +538,77 @@ def is_repeated_action(action, previous_action):
     return action["function_name"] == previous_action["function_name"] and action.get("params") == previous_action.get("params")
 
 
-def resolve_action_coordinates(action: dict, dimensions: dict, crop_offset=(0, 0)) -> dict:
-    """Convert screenshot/normalized/bbox coordinates into clamped integer Windows desktop coordinates."""
+def resolve_action_coordinates(
+    action: dict,
+    dimensions: dict,
+    crop_offset=(0, 0),
+    debug: bool | None = None,
+) -> dict:
+    """
+    Convert model coordinates into clamped integer desktop input coordinates without double scaling:
+      1) model coords -> model image pixels (if normalized 0-1000)
+      2) model image pixels -> original (cropped) screenshot pixels
+      3) cropped screenshot pixels -> full original screenshot pixels (+ crop_offset)
+      4) full original screenshot pixels -> desktop input pixels (* desktop/full_orig + monitor_origin)
+    """
     function_name = action.get("function_name")
-    if function_name not in ("click", "left_click", "right_click", "move_cursor", "drag", "paint_tool", "scroll", "screenshot", "record_screen"):
+    if function_name not in (
+        "click", "left_click", "right_click", "move_cursor",
+        "drag", "paint_tool", "scroll", "screenshot", "record_screen",
+    ):
         return dict(action.get("params", {}))
 
+    dbg = COORD_DEBUG if debug is None else bool(debug)
     params = dict(action.get("params", {}))
     coord_space = (action.get("coord_space") or params.pop("coord_space", None) or "screenshot").lower()
-    screenshot_w = dimensions["screenshot_width"]
-    screenshot_h = dimensions["screenshot_height"]
-    screen_w = dimensions["screen_width"]
-    screen_h = dimensions["screen_height"]
-    scale_x = screen_w / screenshot_w
-    scale_y = screen_h / screenshot_h
-    offset_x, offset_y = crop_offset
+
+    model_w = max(1, int(dimensions["screenshot_width"]))
+    model_h = max(1, int(dimensions["screenshot_height"]))
+    orig_w = max(1, int(dimensions.get("orig_screenshot_width", model_w)))
+    orig_h = max(1, int(dimensions.get("orig_screenshot_height", model_h)))
+    full_orig_w = max(1, int(dimensions.get("full_orig_width", orig_w)))
+    full_orig_h = max(1, int(dimensions.get("full_orig_height", orig_h)))
+    desktop_w = max(1, int(dimensions["screen_width"]))
+    desktop_h = max(1, int(dimensions["screen_height"]))
+    origin_x, origin_y = dimensions.get("monitor_origin", [0, 0])
+    dim_crop_x, dim_crop_y = dimensions.get("crop_offset", [0, 0])
+    off_x = dim_crop_x + (crop_offset[0] if crop_offset else 0)
+    off_y = dim_crop_y + (crop_offset[1] if crop_offset else 0)
+
+    # Ratios computed once so scaling is never applied twice.
+    unresize_x = orig_w / model_w
+    unresize_y = orig_h / model_h
+    dpi_to_input_x = desktop_w / full_orig_w
+    dpi_to_input_y = desktop_h / full_orig_h
 
     def _to_desktop(raw_x, raw_y):
         if coord_space == "screen":
-            dx, dy = round(raw_x), round(raw_y)
-        elif coord_space == "normalized":
-            dx = round((raw_x / 1000.0) * screen_w)
-            dy = round((raw_y / 1000.0) * screen_h)
+            dx, dy = round(float(raw_x)), round(float(raw_y))
         else:
-            dx = round((offset_x + raw_x) * scale_x)
-            dy = round((offset_y + raw_y) * scale_y)
-        dx = max(0, min(screen_w - 1, int(dx)))
-        dy = max(0, min(screen_h - 1, int(dy)))
+            if coord_space == "normalized":
+                mx = (float(raw_x) / 1000.0) * max(1, model_w - 1)
+                my = (float(raw_y) / 1000.0) * max(1, model_h - 1)
+            else:
+                mx = float(raw_x)
+                my = float(raw_y)
+            # model px -> orig (cropped) screenshot px -> full screenshot px -> desktop input px
+            shot_x = off_x + (mx * unresize_x)
+            shot_y = off_y + (my * unresize_y)
+            dx = round(origin_x + (shot_x * dpi_to_input_x))
+            dy = round(origin_y + (shot_y * dpi_to_input_y))
+        dx = max(origin_x, min(origin_x + desktop_w - 1, int(dx)))
+        dy = max(origin_y, min(origin_y + desktop_h - 1, int(dy)))
         return dx, dy
+
+    def _log_diag(label: str, raw_val, final_val):
+        if dbg:
+            print(
+                f"[COORD_DEBUG] os={platform.system()} session={dimensions.get('display_session', get_display_session())} "
+                f"orig_shot=({orig_w}x{orig_h}) model=({model_w}x{model_h}) desktop=({desktop_w}x{desktop_h}) "
+                f"origin=({origin_x},{origin_y}) crop_offset=({off_x},{off_y}) "
+                f"display_scale=({full_orig_w/desktop_w:.3f},{full_orig_h/desktop_h:.3f}) "
+                f"space={coord_space} {label}={raw_val} -> final={final_val}"
+            )
 
     bbox = action.get("bbox") or params.pop("bbox", None)
     if function_name in ("screenshot", "record_screen"):
@@ -560,27 +627,62 @@ def resolve_action_coordinates(action: dict, dimensions: dict, crop_offset=(0, 0
                 params["region"] = [x1, y1, x2 - x1, y2 - y1]
                 print(f"Resolved {function_name} region {[rx, ry, rw, rh]} ({coord_space}) -> region={params['region']}")
         return params
+
     if isinstance(bbox, (list, tuple)) and len(bbox) == 4 and function_name != "paint_tool":
         left, top, right, bottom = bbox
         center_x = (left + right) / 2
         center_y = (top + bottom) / 2
         dx, dy = _to_desktop(center_x, center_y)
-        print(f"Resolved bbox {bbox} ({coord_space}) -> scale=({scale_x:.4f}, {scale_y:.4f}) -> desktop=({dx}, {dy})")
+        print(
+            f"Resolved bbox {bbox} ({coord_space}) -> "
+            f"shot=({orig_w}x{orig_h}) model=({model_w}x{model_h}) desktop=({desktop_w}x{desktop_h}) -> ({dx}, {dy})"
+        )
+        _log_diag("bbox", bbox, (dx, dy))
         params["x"] = dx
         params["y"] = dy
     elif "x" in params and "y" in params:
+        raw_xy = (params["x"], params["y"])
         dx, dy = _to_desktop(params["x"], params["y"])
         if coord_space != "screen":
-            print(f"Resolved ({params['x']}, {params['y']}) ({coord_space}) -> scale=({scale_x:.4f}, {scale_y:.4f}) -> desktop=({dx}, {dy})")
+            print(f"Resolved {raw_xy} ({coord_space}) -> desktop=({dx}, {dy})")
+        _log_diag("xy", raw_xy, (dx, dy))
         params["x"] = dx
         params["y"] = dy
     if function_name in ("drag", "paint_tool") and all(k in params for k in ("start_x", "start_y", "end_x", "end_y")):
-        params["start_x"], params["start_y"] = _to_desktop(params["start_x"], params["start_y"])
-        params["end_x"], params["end_y"] = _to_desktop(params["end_x"], params["end_y"])
+        raw_s = (params["start_x"], params["start_y"])
+        raw_e = (params["end_x"], params["end_y"])
+        params["start_x"], params["start_y"] = _to_desktop(*raw_s)
+        params["end_x"], params["end_y"] = _to_desktop(*raw_e)
+        _log_diag("drag", (raw_s, raw_e), ((params["start_x"], params["start_y"]), (params["end_x"], params["end_y"])))
     if function_name == "paint_tool" and isinstance(params.get("points"), list):
-        params["points"] = [list(_to_desktop(p[0], p[1])) for p in params["points"] if isinstance(p, (list, tuple)) and len(p) >= 2]
+        raw_pts = params["points"]
+        params["points"] = [list(_to_desktop(p[0], p[1])) for p in raw_pts if isinstance(p, (list, tuple)) and len(p) >= 2]
+        _log_diag("points", f"{len(raw_pts)} pts", f"{len(params['points'])} pts")
 
     return params
+
+
+def calibrate_pointer(pause: float = 0.8) -> list[dict]:
+    """Move cursor to the 4 corners and center WITHOUT clicking and report target vs actual coordinates."""
+    sw, sh = get_screen_size()
+    ox, oy = get_monitor_origin()
+    print(f"[CALIBRATE] os={platform.system()} session={get_display_session()} desktop=({sw}x{sh}) origin=({ox},{oy})")
+    targets = [
+        ("top-left", ox + 10, oy + 10),
+        ("top-right", ox + sw - 11, oy + 10),
+        ("bottom-right", ox + sw - 11, oy + sh - 11),
+        ("bottom-left", ox + 10, oy + sh - 11),
+        ("center", ox + sw // 2, oy + sh // 2),
+    ]
+    results = []
+    for label, tx, ty in targets:
+        move_cursor(tx, ty)
+        time.sleep(max(0.1, pause))
+        actual = get_cursor_position()
+        err = (actual[0] - tx, actual[1] - ty) if actual else None
+        print(f"  {label:<13} target=({tx}, {ty}) actual={actual} error={err}")
+        results.append({"label": label, "target": (tx, ty), "actual": actual, "error": err})
+    return results
 
 
 def normalize_action_params(function_name: str, params: dict) -> dict:
@@ -1213,11 +1315,14 @@ RULES:
                         resolved_action["result"] = action_result
                 executed_actions.append(resolved_action)
                 if function_name in ("click", "left_click", "right_click", "move_cursor") and "x" in params and "y" in params:
+                    if COORD_DEBUG:
+                        print(f"[COORD_DEBUG] actual_cursor_after={get_cursor_position()} target=({params['x']}, {params['y']})")
                     sw = max(1, dimensions["screen_width"])
                     sh = max(1, dimensions["screen_height"])
+                    ox, oy = dimensions.get("monitor_origin", [0, 0])
                     last_click_norm = (
-                        round((params["x"] / sw) * 1000),
-                        round((params["y"] / sh) * 1000),
+                        round(((params["x"] - ox) / sw) * 1000),
+                        round(((params["y"] - oy) / sh) * 1000),
                     )
                 if function_name in ("paste_text", "type_text"):
                     pending_text_verify = (params.get("text") or "")[:60]

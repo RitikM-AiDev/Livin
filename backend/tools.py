@@ -94,6 +94,24 @@ if IS_WINDOWS:
     kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
     kernel32.GlobalUnlock.restype = wintypes.BOOL
 
+    class POINT(ctypes.Structure):
+        _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+    user32.GetCursorPos.argtypes = [ctypes.POINTER(POINT)]
+    user32.GetCursorPos.restype = wintypes.BOOL
+
+    def get_display_session() -> str:
+        return "windows"
+
+    def get_monitor_origin() -> tuple[int, int]:
+        return (int(user32.GetSystemMetrics(76)), int(user32.GetSystemMetrics(77)))
+
+    def get_cursor_position() -> tuple[int, int] | None:
+        pt = POINT()
+        if user32.GetCursorPos(ctypes.byref(pt)):
+            return (int(pt.x), int(pt.y))
+        return None
+
     def get_screen_size():
         return user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
 
@@ -716,6 +734,37 @@ else:
         low = name.lower()
         return _XDO_KEY_MAP.get(low, low)
 
+    def get_display_session() -> str:
+        if _is_wayland():
+            return "wayland"
+        if os.environ.get("DISPLAY"):
+            return "x11"
+        return "unknown"
+
+    def get_monitor_origin() -> tuple[int, int]:
+        return (0, 0)
+
+    def get_cursor_position() -> tuple[int, int] | None:
+        if _has_xdotool():
+            try:
+                import re
+                out = subprocess.check_output(
+                    ["xdotool", "getmouselocation"], stderr=subprocess.DEVNULL, timeout=2
+                ).decode(errors="replace")
+                mx = re.search(r"x:(-?\d+)", out)
+                my = re.search(r"y:(-?\d+)", out)
+                if mx and my:
+                    return (int(mx.group(1)), int(my.group(1)))
+            except Exception:
+                pass
+        if not _linux_capture_state["pyautogui_unavailable"]:
+            try:
+                pos = _get_pyautogui().position()
+                return (int(pos.x), int(pos.y))
+            except Exception:
+                pass
+        return None
+
     def get_foreground_window_rect():
         """Not supported on Linux without window-manager-specific tools; returns None."""
         return None
@@ -794,6 +843,11 @@ else:
                 time.sleep(delay)
                 subprocess.run(["ydotool", "click", "0xC0" if button == "left" else "0xC1"], check=True)
                 return
+            if _is_wayland():
+                raise RuntimeError(
+                    "Wayland mouse input is unavailable: install and start 'ydotool' (ydotoold) "
+                    "or switch to an X11 session for accurate clicks."
+                )
             pg = _get_pyautogui()
             pg.moveTo(x, y)
             time.sleep(delay)
@@ -810,6 +864,11 @@ else:
             if _has_ydotool():
                 subprocess.run(["ydotool", "mousemove", "--absolute", "-x", str(x), "-y", str(y)], check=True)
                 return
+            if _is_wayland():
+                raise RuntimeError(
+                    "Wayland cursor movement is unavailable: install and start 'ydotool' (ydotoold) "
+                    "or switch to an X11 session."
+                )
             _get_pyautogui().moveTo(x, y)
 
     def press_key(key: int, delay: float = 0.05):
