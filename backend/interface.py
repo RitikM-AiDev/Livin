@@ -17,6 +17,7 @@ from textual.widgets.option_list import Option
 
 BACKEND_DIR = Path(__file__).resolve().parent
 SERVER_SCRIPT = BACKEND_DIR / "server.py"
+SERVER_LOG = BACKEND_DIR.parent / ".livin_data" / "server.log"
 SERVER_PORT = int(os.getenv("LIVIN_PORT", "8000"))
 SERVER_URL = os.getenv("LIVIN_SERVER_URL", f"http://127.0.0.1:{SERVER_PORT}").rstrip("/")
 
@@ -126,10 +127,15 @@ class LivinApp(App):
         if not SERVER_SCRIPT.exists():
             self.log_line(f"[{RED}]✗[/] server.py not found at {escape(str(SERVER_SCRIPT))}")
             return
+        SERVER_LOG.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            log_file = open(SERVER_LOG, "w", encoding="utf-8", errors="replace")
+        except Exception:
+            log_file = subprocess.DEVNULL
         kwargs = {
             "cwd": str(BACKEND_DIR),
-            "stdout": subprocess.DEVNULL,
-            "stderr": subprocess.DEVNULL,
+            "stdout": log_file,
+            "stderr": subprocess.STDOUT if log_file is not subprocess.DEVNULL else subprocess.DEVNULL,
         }
         if sys.platform == "win32":
             kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -143,7 +149,18 @@ class LivinApp(App):
     def _wait_for_server(self) -> None:
         for _ in range(30):
             if self.server_proc is None or self.server_proc.poll() is not None:
-                self.call_from_thread(self.log_line, f"[{RED}]✗[/] server.py exited unexpectedly.")
+                code = self.server_proc.returncode if self.server_proc is not None else "?"
+                self.call_from_thread(
+                    self.log_line,
+                    f"[{RED}]✗[/] server.py exited unexpectedly (code={code}). Log: {escape(str(SERVER_LOG))}",
+                )
+                try:
+                    if SERVER_LOG.exists():
+                        tail = SERVER_LOG.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-12:]
+                        for line in tail:
+                            self.call_from_thread(self.log_line, f"  [{MUTED}]{escape(line)}[/]")
+                except Exception:
+                    pass
                 return
             if self._is_server_alive():
                 self.call_from_thread(self.log_line, f"[{GREEN}]✓[/] Backend server & Telegram bot running at {SERVER_URL}")
