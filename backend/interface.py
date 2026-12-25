@@ -1,6 +1,7 @@
 import atexit
 import json
 import os
+import platform
 import subprocess
 import sys
 import threading
@@ -94,7 +95,7 @@ class LivinApp(App):
         with Vertical(id="window"):
             with Horizontal(id="titlebar"):
                 yield Static(f"[b {GOLD}]◆ LIVIN AGENT[/]")
-                yield Static("Windows Automation Agent", id="path")
+                yield Static(f"{platform.system()} Automation Agent", id="path")
                 yield Static("● setup", id="state")
             yield RichLog(id="logs", markup=True, wrap=True)
             yield OptionList(id="menu")

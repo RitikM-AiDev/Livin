@@ -15,10 +15,13 @@ echo "Creating Python environment..."
 python3 -m venv "$INSTALL_DIR/.venv"
 echo "Installing dependencies..."
 "$INSTALL_DIR/.venv/bin/python" -m pip install -r "$INSTALL_DIR/backend/requirements.txt"
+if [ -f "$INSTALL_DIR/backend/telegram/requirements.txt" ]; then
+    "$INSTALL_DIR/.venv/bin/python" -m pip install -r "$INSTALL_DIR/backend/telegram/requirements.txt"
+fi
 cat > "$BIN_DIR/livin" <<EOF
 #!/usr/bin/env bash
 cd "$INSTALL_DIR/backend"
-exec "$INSTALL_DIR/.venv/bin/python" server.py "\$@"
+exec "$INSTALL_DIR/.venv/bin/python" interface.py "\$@"
 EOF
 chmod +x "$BIN_DIR/livin"
 PROFILE="$HOME/.profile"
