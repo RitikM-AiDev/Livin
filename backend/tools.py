@@ -394,22 +394,6 @@ def double_click(x: int, y: int, button: str = "left", interval: float = 0.08):
     click(int(x), int(y), button=button, delay=0.02)
 
 
-def change_coordinates(dx: int = 0, dy: int = 0, click_after: bool = False, button: str = "left") -> dict:
-    """Nudge the cursor by relative offset (dx, dy) from its current position: (x+dx, y+dy)."""
-    cur = get_cursor_position()
-    if cur is None:
-        raise RuntimeError("Could not read current cursor position.")
-    sw, sh = get_screen_size()
-    ox, oy = get_monitor_origin()
-    nx = max(ox, min(ox + sw - 1, int(round(cur[0] + dx))))
-    ny = max(oy, min(oy + sh - 1, int(round(cur[1] + dy))))
-    move_cursor(nx, ny)
-    if click_after:
-        time.sleep(0.08)
-        click(nx, ny, button=button, delay=0.05)
-    return {"old": [cur[0], cur[1]], "new": [nx, ny], "dx": int(round(dx)), "dy": int(round(dy)), "clicked": bool(click_after)}
-
-
 def reveal_taskbar(wait_seconds: float = 0.4):
     width, height = get_screen_size()
     move_cursor(width // 2, height - 1)

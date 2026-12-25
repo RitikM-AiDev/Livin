@@ -42,6 +42,8 @@ desktop_run_lock = threading.Lock()
 active_runs: dict[str, dict] = {}
 telegram_lock = threading.RLock()
 telegram_proc: subprocess.Popen | None = None
+telegram_messages: list[dict] = []
+telegram_msg_seq = 0
 
 
 def _is_telegram_running() -> bool:
@@ -387,6 +389,19 @@ class LivinHandler(BaseHTTPRequestHandler):
                 pid = telegram_proc.pid if running else None
             return self._send_json({"ok": True, "running": running, "pid": pid})
 
+        if path == "/api/telegram/messages":
+            query = parsed.query or ""
+            since_id = 0
+            for part in query.split("&"):
+                if part.startswith("since="):
+                    try:
+                        since_id = int(part.split("=", 1)[1])
+                    except ValueError:
+                        since_id = 0
+            with telegram_lock:
+                items = [m for m in telegram_messages if m["id"] > since_id]
+            return self._send_json({"ok": True, "messages": items})
+
         if path == "/api/providers":
             return self._send_json({
                 "defaultProvider": llm_.PROVIDER,
@@ -599,6 +614,26 @@ class LivinHandler(BaseHTTPRequestHandler):
 
         if path == "/api/telegram/stop":
             return self._send_json(_stop_telegram_bot_managed())
+
+        if path == "/api/telegram/incoming":
+            global telegram_msg_seq
+            body = self._read_json()
+            text = str(body.get("text") or "").strip()
+            chat_id = body.get("chatId")
+            if text:
+                with telegram_lock:
+                    telegram_msg_seq += 1
+                    entry = {
+                        "id": telegram_msg_seq,
+                        "chatId": chat_id,
+                        "text": text,
+                        "timestamp": _now_iso(),
+                    }
+                    telegram_messages.append(entry)
+                    if len(telegram_messages) > 50:
+                        del telegram_messages[:-50]
+                print(f"[Telegram {chat_id}] {text}")
+            return self._send_json({"ok": True, "id": telegram_msg_seq})
 
         if path == "/api/runs/stop-all":
             stopped = _stop_all_runs()

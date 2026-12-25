@@ -140,22 +140,6 @@ def double_click(x: float, y: float, button: str = "left", interval: float = 0.0
             pg.click(button=button)
 
 
-def change_coordinates(dx: float = 0, dy: float = 0, click_after: bool = False, button: str = "left") -> dict:
-    """Nudge cursor by relative offset (dx, dy) from current position: (x+dx, y+dy)."""
-    cur = get_cursor_position()
-    if cur is None:
-        raise RuntimeError("Could not read current cursor position.")
-    sw, sh = get_screen_size()
-    nx = max(0, min(sw - 1, int(round(cur[0] + dx))))
-    ny = max(0, min(sh - 1, int(round(cur[1] + dy))))
-    move_cursor(nx, ny, duration=0.15)
-    if click_after:
-        time.sleep(0.15)
-        if not _ydotool_click(button):
-            _get_pyautogui().click(button=button)
-    return {"old": [cur[0], cur[1]], "new": [nx, ny], "dx": int(round(dx)), "dy": int(round(dy)), "clicked": bool(click_after)}
-
-
 def _interpolate_points(points, step_px: float = 4.0):
     out = [points[0]]
     for (x0, y0), (x1, y1) in zip(points[:-1], points[1:]):

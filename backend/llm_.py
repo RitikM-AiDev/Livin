@@ -17,7 +17,6 @@ from PIL import Image, ImageDraw
 from routers import chat_completion
 from setup_store import ensure_setup_gui, has_screen_permission
 from tools import (
-    change_coordinates,
     click,
     double_click,
     drag,
@@ -168,7 +167,6 @@ AVAILABLE_ACTIONS = {
     "left_click": left_click,
     "right_click": right_click,
     "double_click": double_click,
-    "change_coordinates": change_coordinates,
     "move_cursor": move_cursor,
     "maximize_active_window": maximize_active_window,
     "reveal_taskbar": reveal_taskbar,
@@ -235,7 +233,6 @@ AVAILABLE FUNCTIONS (use exact function_name and params keys):
 - maximize_active_window: {"function_name": "maximize_active_window", "params": {}} (maximizes/expands the active window)
 - click: {"function_name": "click", "coord_space": "normalized", "bbox": [left, top, right, bottom], "params": {"button": "left"}}
 - double_click: {"function_name": "double_click", "coord_space": "normalized", "bbox": [left, top, right, bottom], "params": {"button": "left"}} (use to open documents, applications, folders, or images)
-- change_coordinates: {"function_name": "change_coordinates", "params": {"dx": 10, "dy": -6, "click_after": true}} (when the cursor/red crosshair is ALREADY very close to the target UI element, nudge it by relative pixel offset dx, dy -> new position is x+dx, y+dy!)
 - drag: {"function_name": "drag", "coord_space": "normalized", "params": {"start_x": 100, "start_y": 100, "end_x": 500, "end_y": 400, "duration": 0.8}}
 - type_text: {"function_name": "type_text", "params": {"text": "short single-line text only (NEVER for code)"}}
 - paste_text: {"function_name": "paste_text", "params": {"text": "multi-line code or long text", "replace": true}}

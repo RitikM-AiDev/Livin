@@ -91,6 +91,8 @@ class LivinApp(App):
         self.server_proc: subprocess.Popen | None = None
         self.convo_id: str | None = None
         self.active_run_id: str | None = None
+        self._last_tg_msg_id = 0
+        self._tg_poller_started = False
         atexit.register(self._stop_server)
 
     def compose(self) -> ComposeResult:
@@ -165,6 +167,7 @@ class LivinApp(App):
                 return
             if self._is_server_alive():
                 self.call_from_thread(self.log_line, f"[{GREEN}]✓[/] Backend server running at {SERVER_URL} (Telegram OFF — type /teleConnect to start)")
+                self._start_telegram_poller()
                 return
             time.sleep(0.3)
         self.call_from_thread(self.log_line, f"[{GOLD}]![/] Backend server is taking longer than expected to respond.")
@@ -565,8 +568,38 @@ class LivinApp(App):
             return
         self.run_command(event.option.id)
 
+    def _start_telegram_poller(self) -> None:
+        if self._tg_poller_started:
+            return
+        self._tg_poller_started = True
+        threading.Thread(target=self._poll_telegram_messages, daemon=True).start()
+
+    def _poll_telegram_messages(self) -> None:
+        while self.is_running:
+            try:
+                resp = requests.get(
+                    f"{SERVER_URL}/api/telegram/messages",
+                    params={"since": self._last_tg_msg_id},
+                    timeout=3,
+                )
+                if resp.ok:
+                    for item in resp.json().get("messages", []):
+                        mid = int(item.get("id", 0))
+                        if mid > self._last_tg_msg_id:
+                            self._last_tg_msg_id = mid
+                        chat_id = item.get("chatId", "?")
+                        text = str(item.get("text") or "")
+                        self.call_from_thread(
+                            self.log_line,
+                            f"\n[{GOLD}]📨 [Telegram {escape(str(chat_id))}][/] {escape(text)}",
+                        )
+            except Exception:
+                pass
+            time.sleep(1.0)
+
     def _connect_telegram(self) -> None:
         self._ensure_server_running()
+        self._start_telegram_poller()
         self.log_line(f"[{GOLD}]…[/] Connecting Telegram bot...")
         def _worker():
             for _ in range(30):

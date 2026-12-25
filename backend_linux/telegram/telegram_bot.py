@@ -227,6 +227,14 @@ def main() -> None:
                 chat_id = message["chat"]["id"]
                 print("Chat ID:", chat_id)
                 print("Message:", text)
+                try:
+                    requests.post(
+                        f"{SERVER_URL}/api/telegram/incoming",
+                        json={"chatId": chat_id, "text": text},
+                        timeout=2,
+                    )
+                except requests.RequestException:
+                    pass
 
                 if text.lower() == "/new":
                     chat_conversations.pop(chat_id, None)
