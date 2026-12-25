@@ -1,5 +1,5 @@
 $ErrorActionPreference = "Stop"
-$repo = "https://github.com/YOUR_USERNAME/Livin"
+$repo = "https://github.com/RitikM-AiDev/Livin"
 $temp = Join-Path $env:TEMP "LivinInstaller"
 $zip = Join-Path $temp "Livin.zip"
 if (Test-Path $temp) {
