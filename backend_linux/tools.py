@@ -252,16 +252,7 @@ def press_key(key, delay: float = 0.05) -> None:
 
 
 def press_keys(*keys, delay: float = 0.05) -> None:
-    names = [_vk_to_name(k) for k in keys]
-    pg = _get_pyautogui()
-    with mouse_lock:
-        for name in names:
-            pg.keyDown(name)
-        try:
-            time.sleep(delay)
-        finally:
-            for name in reversed(names):
-                pg.keyUp(name)
+    raise RuntimeError("Shortcut keys (press_keys) are disabled on Linux. Click the visible UI button, icon, tab, or menu instead.")
 
 
 def long_press_key(key, duration: float = 2.0) -> None:
@@ -294,12 +285,10 @@ def set_clipboard_text(text: str) -> None:
 
 
 def paste_text(text: str, replace: bool = False) -> None:
+    """Enter text on Linux without shortcut keys (writes directly via type_text)."""
     set_clipboard_text(text)
-    time.sleep(0.08)
-    if replace:
-        press_keys("ctrl", "a")
-        time.sleep(0.05)
-    press_keys("ctrl", "v")
+    time.sleep(0.05)
+    type_text(text, interval=0.01)
 
 
 def reveal_taskbar(wait_seconds: float = 0.4) -> None:
