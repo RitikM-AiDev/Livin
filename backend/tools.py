@@ -549,16 +549,37 @@ else:
 
     _linux_capture_state: dict = {
         "preferred_backend": None,
+        "pyautogui_unavailable": False,
         "portal_unavailable": False,
         "failed_tools": set(),
     }
 
     def _linux_capture_full_png(save_path: str | None = None) -> bytes:
-        """Capture full screen silently on Linux (Wayland or X11) via XDG Desktop Portal first, then silent native fallbacks."""
+        """Capture full screen silently in the background on Linux: PyAutoGUI first, then XDG Portal, then silent CLI fallbacks."""
         last_err = None
         wayland = _is_wayland()
 
-        # 1) Primary: XDG Desktop Portal with interactive=False (no selection overlay, flash, or shutter sound).
+        # 1) Primary: lazy PyAutoGUI screenshot (completely silent in background, in-memory, no flash/sound/notification).
+        if not _linux_capture_state["pyautogui_unavailable"]:
+            try:
+                import io
+                img = _get_pyautogui().screenshot()
+                buf = io.BytesIO()
+                img.save(buf, format="PNG")
+                png_bytes = buf.getvalue()
+                _linux_capture_state["preferred_backend"] = "pyautogui"
+                if save_path:
+                    os.makedirs(os.path.dirname(os.path.abspath(save_path)), exist_ok=True)
+                    with open(save_path, "wb") as f:
+                        f.write(png_bytes)
+                return png_bytes
+            except Exception as exc:
+                last_err = f"pyautogui: {exc}"
+                err_low = str(exc).lower()
+                if any(tok in err_low for tok in ("authorization required", "displayconnectionerror", "no display", "cannot open display", "not installed", "no module named")):
+                    _linux_capture_state["pyautogui_unavailable"] = True
+
+        # 2) Secondary: XDG Desktop Portal with interactive=False (Wayland/X11 secure silent capture).
         if not _linux_capture_state["portal_unavailable"]:
             try:
                 png_bytes = _xdg_portal_screenshot_png(timeout=15.0, interactive=False)
@@ -573,13 +594,11 @@ else:
                 raise
             except Exception as exc:
                 last_err = f"XDG Portal: {exc}"
-                # Avoid retrying an unavailable portal repeatedly on every cycle.
                 err_low = str(exc).lower()
                 if any(tok in err_low for tok in ("not installed", "unavailable", "serviceunknown", "no such interface")):
                     _linux_capture_state["portal_unavailable"] = True
 
-        # 2) Fallback CLI utilities in Wayland / X11 priority order (prefer silent/background modes).
-        # Save directly to save_path when requested to avoid extra copies.
+        # 3) Fallback CLI utilities in Wayland / X11 priority order (prefer silent/background modes).
         use_direct = bool(save_path)
         target_path = os.path.abspath(save_path) if use_direct else None
         tmp_path = None
@@ -600,7 +619,6 @@ else:
                     # -b (background/no GUI), -n (no notification)
                     cmds.append(["spectacle", "-b", "-n", "-o", out_path])
                 if shutil.which("gnome-screenshot"):
-                    # Last-resort on GNOME Wayland (may trigger shutter sound/notification on some versions).
                     cmds.append(["gnome-screenshot", "-f", out_path])
             else:
                 if shutil.which("scrot"):
@@ -627,31 +645,16 @@ else:
                     last_err = f"{tool_name}: {exc}"
                     _linux_capture_state["failed_tools"].add(tool_name)
 
-            # 3) Final fallback (X11 only): lazy PyAutoGUI
-            if not wayland:
-                try:
-                    import io
-                    img = _get_pyautogui().screenshot()
-                    buf = io.BytesIO()
-                    img.save(buf, format="PNG")
-                    data = buf.getvalue()
-                    if use_direct:
-                        with open(out_path, "wb") as f:
-                            f.write(data)
-                    return data
-                except Exception as exc:
-                    last_err = f"pyautogui: {exc}"
-
             if wayland:
                 hint = (
                     "Silent screenshot capture is not available on this Wayland session. "
                     "Ensure xdg-desktop-portal + xdg-desktop-portal-gnome (or your DE's portal backend) "
-                    "and python package 'dbus-next' are installed, and grant screenshot permission once."
+                    "and python package 'dbus-next' are installed, or switch to an X11 session for PyAutoGUI."
                 )
             else:
                 hint = (
-                    "Install xdg-desktop-portal + a desktop backend (plus 'dbus-next'), "
-                    "or a silent X11 tool such as 'scrot' or ImageMagick 'import'."
+                    "Install PyAutoGUI dependencies (python3-tk python3-dev scrot) or "
+                    "xdg-desktop-portal + a desktop backend (plus 'dbus-next')."
                 )
             raise RuntimeError(f"Linux screenshot failed ({last_err}). {hint}")
         finally:
@@ -718,7 +721,18 @@ else:
         return None
 
     def get_screen_size():
-        # 1) xdotool
+        import re
+        # 1) Prefer PyAutoGUI size so normalized coordinates match click()/moveTo() logical space exactly.
+        if not _linux_capture_state["pyautogui_unavailable"]:
+            try:
+                size = _get_pyautogui().size()
+                if size.width > 0 and size.height > 0:
+                    return int(size.width), int(size.height)
+            except Exception as exc:
+                err_low = str(exc).lower()
+                if any(tok in err_low for tok in ("authorization required", "displayconnectionerror", "no display", "cannot open display")):
+                    _linux_capture_state["pyautogui_unavailable"] = True
+        # 2) xdotool getdisplaygeometry (matches xdotool mousemove logical space).
         if shutil.which("xdotool"):
             try:
                 out = subprocess.check_output(["xdotool", "getdisplaygeometry"], stderr=subprocess.DEVNULL, timeout=3).decode().strip()
@@ -727,29 +741,30 @@ else:
                     return int(parts[0]), int(parts[1])
             except Exception:
                 pass
-        # 2) wlr-randr (Wayland) or xrandr (X11)
-        for tool_cmd in (["xrandr", "--current"], ["wlr-randr"]):
-            if shutil.which(tool_cmd[0]):
-                try:
-                    import re
-                    out = subprocess.check_output(tool_cmd, stderr=subprocess.DEVNULL, timeout=3).decode(errors="replace")
-                    m = re.search(r"(\d{3,5})x(\d{3,5})", out)
-                    if m:
-                        return int(m.group(1)), int(m.group(2))
-                except Exception:
-                    pass
-        # 3) Measure via native screenshot (works on Wayland & X11)
-        try:
-            import io
-            from PIL import Image
-            data = _linux_capture_full_png()
-            with Image.open(io.BytesIO(data)) as img:
-                return int(img.width), int(img.height)
-        except Exception:
-            pass
-        # 4) Fallback to PyAutoGUI (X11)
-        size = _get_pyautogui().size()
-        return int(size.width), int(size.height)
+        # 3) xrandr --current (match "current W x H" with spaces around 'x' — fixes wrong resolution bug!).
+        if shutil.which("xrandr"):
+            try:
+                out = subprocess.check_output(["xrandr", "--current"], stderr=subprocess.DEVNULL, timeout=3).decode(errors="replace")
+                m = re.search(r"current\s+(\d{3,5})\s*x\s*(\d{3,5})", out)
+                if m:
+                    return int(m.group(1)), int(m.group(2))
+            except Exception:
+                pass
+        # 4) wlr-randr (match active "(current)" mode on Wayland).
+        if shutil.which("wlr-randr"):
+            try:
+                out = subprocess.check_output(["wlr-randr"], stderr=subprocess.DEVNULL, timeout=3).decode(errors="replace")
+                m = re.search(r"(\d{3,5})x(\d{3,5})\s+px[^\n]*\(current\)", out)
+                if m:
+                    return int(m.group(1)), int(m.group(2))
+            except Exception:
+                pass
+        # 5) Final fallback: measure captured screenshot dimensions.
+        import io
+        from PIL import Image
+        data = _linux_capture_full_png()
+        with Image.open(io.BytesIO(data)) as img:
+            return int(img.width), int(img.height)
 
     def _has_xdotool() -> bool:
         return bool(shutil.which("xdotool")) and not _is_wayland()
