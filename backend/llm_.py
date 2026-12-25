@@ -939,6 +939,13 @@ def _automation_loop(
                     "SMALL WINDOW DETECTED: Prefer maximizing/expanding it first if possible. "
                     "If fixed-size, use the fine 50-unit cyan grid lines and red previous-click crosshair to click accurately."
                 )
+        linux_ui_note = ""
+        if CURRENT_OS == "Linux":
+            linux_ui_note = (
+                "LINUX UI-ONLY RULE (MANDATORY):\n"
+                "NEVER use shortcut keys (press_keys like Ctrl+T, Alt+Tab, Ctrl+L, Alt+F10, Super, etc.) on Linux! "
+                "ALWAYS click visible UI buttons, icons, tabs, menus, app launcher/dock, and search bars directly."
+            )
         memory = get_execution_memory(
             action_history,
             completed_steps=completed_steps,
@@ -956,6 +963,8 @@ SCREEN_STATE:
 {screen_note}
 SMALL_WINDOW_UI_ELEMENTS:
 {small_window_note}
+LINUX_UI_ONLY_RULE:
+{linux_ui_note}
 COORDINATE_REFINEMENT:
 {coord_refinement_note}
 VISUAL_VERIFICATION_CHECK:
@@ -1156,6 +1165,10 @@ RULES:
                     "function_name": function_name,
                     "params": params
                 }
+                if CURRENT_OS == "Linux" and function_name == "press_keys":
+                    raise ValueError(
+                        "On Linux, shortcut keys (press_keys) are disabled. Click the visible UI button, icon, tab, or menu instead."
+                    )
                 if function_name == "type_text":
                     txt = params.get("text", "")
                     if "\n" in txt or any(
@@ -1213,7 +1226,7 @@ RULES:
                     cycle=cycle,
                     action=resolved_action
                 )
-                if function_name == "copy_to_clipboard":
+                if function_name == "copy_to_clipboard" and CURRENT_OS != "Linux":
                     has_alt_space = any(
                         a.get("function_name") == "press_keys"
                         and {
