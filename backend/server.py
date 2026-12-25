@@ -28,6 +28,8 @@ PROJECT_ROOT = BASE_DIR.parent
 HISTORY_FILE = BASE_DIR / "chat_history.json"
 SCREENSHOT_FILE = BASE_DIR / "screenshot.png"
 TELEGRAM_CANDIDATES = (
+    BASE_DIR / "telegram" / "telegram_bot.py",
+    BASE_DIR / "telegram" / "telegram.py",
     PROJECT_ROOT / "telegram" / "telegram_bot.py",
     PROJECT_ROOT / "telegram" / "telegram.py",
     PROJECT_ROOT / "telegram.py",

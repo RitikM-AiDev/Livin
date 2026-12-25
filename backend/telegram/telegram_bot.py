@@ -15,9 +15,15 @@ if str(BACKEND_DIR) not in sys.path:
 
 load_dotenv(PROJECT_ROOT / ".env", override=True)
 
-TOKEN = os.getenv("Telegram") or os.getenv("TELEGRAM_BOT_TOKEN")
+try:
+    from setup_store import get_telegram_token
+    _stored_tg_token = get_telegram_token()
+except Exception:
+    _stored_tg_token = None
+
+TOKEN = _stored_tg_token or os.getenv("Telegram") or os.getenv("TELEGRAM_BOT_TOKEN")
 if not TOKEN:
-    raise ValueError("Telegram bot token not found in .env (expected 'Telegram' or 'TELEGRAM_BOT_TOKEN')")
+    raise ValueError("Telegram bot token not found in .livin_data/config.json or .env (expected 'Telegram' or 'TELEGRAM_BOT_TOKEN')")
 
 URL = f"https://api.telegram.org/bot{TOKEN}"
 SERVER_URL = os.getenv("LIVIN_SERVER_URL", "http://127.0.0.1:8000").rstrip("/")

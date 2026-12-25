@@ -30,11 +30,23 @@ PROVIDERS = {
         "base_url": None,
         "default_model": "qwen/qwen3.8-27b"
     },
+    "grok": {
+        "type": "openai",
+        "env_keys": ("XAI_API_KEY", "GROK_API_KEY", "grok_api_key"),
+        "base_url": "https://api.x.ai/v1",
+        "default_model": "grok-2-vision-1212"
+    },
     "gemini": {
         "type": "gemini",
         "env_keys": ("GEMINI_API_KEY", "gemini_api_key", "GOOGLE_API_KEY"),
         "base_url": None,
         "default_model": "gemini-3.5-flash-lite"
+    },
+    "claude": {
+        "type": "openai",
+        "env_keys": ("ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "claude_api_key"),
+        "base_url": "https://api.anthropic.com/v1",
+        "default_model": "claude-sonnet-4-20250514"
     },
     "hf": {
         "type": "hf",
