@@ -490,9 +490,9 @@ else:
             # Wait for the user/compositor Response signal.
             code, results = await asyncio.wait_for(response_future, timeout=timeout)
             if code == 1:
-                raise RuntimeError("XDG Portal screenshot cancelled by user.")
+                raise PermissionError("XDG Portal screenshot cancelled by user.")
             if code != 0:
-                raise RuntimeError(f"XDG Portal screenshot denied or failed (response code {code}).")
+                raise PermissionError(f"XDG Portal screenshot denied by desktop policy or user (response code {code}).")
 
             uri_val = results.get("uri") if isinstance(results, dict) else None
             uri = uri_val.value if hasattr(uri_val, "value") else uri_val
@@ -547,71 +547,120 @@ else:
             raise RuntimeError("XDG Portal screenshot returned no data.")
         return outcome["png"]
 
-    def _linux_capture_full_png() -> bytes:
-        """Capture full screen on Linux (Wayland or X11): XDG Desktop Portal first, then native fallbacks."""
+    _linux_capture_state: dict = {
+        "preferred_backend": None,
+        "portal_unavailable": False,
+        "failed_tools": set(),
+    }
+
+    def _linux_capture_full_png(save_path: str | None = None) -> bytes:
+        """Capture full screen silently on Linux (Wayland or X11) via XDG Desktop Portal first, then silent native fallbacks."""
         last_err = None
+        wayland = _is_wayland()
 
-        # 1) Primary: XDG Desktop Portal (desktop-agnostic, works on Wayland & X11)
-        try:
-            return _xdg_portal_screenshot_png(timeout=15.0, interactive=False)
-        except Exception as exc:
-            last_err = f"XDG Portal: {exc}"
+        # 1) Primary: XDG Desktop Portal with interactive=False (no selection overlay, flash, or shutter sound).
+        if not _linux_capture_state["portal_unavailable"]:
+            try:
+                png_bytes = _xdg_portal_screenshot_png(timeout=15.0, interactive=False)
+                _linux_capture_state["preferred_backend"] = "xdg_portal"
+                if save_path:
+                    os.makedirs(os.path.dirname(os.path.abspath(save_path)), exist_ok=True)
+                    with open(save_path, "wb") as f:
+                        f.write(png_bytes)
+                return png_bytes
+            except PermissionError:
+                # Respect Wayland/GNOME security policy: do NOT fall back to other tools after explicit denial/cancellation.
+                raise
+            except Exception as exc:
+                last_err = f"XDG Portal: {exc}"
+                # Avoid retrying an unavailable portal repeatedly on every cycle.
+                err_low = str(exc).lower()
+                if any(tok in err_low for tok in ("not installed", "unavailable", "serviceunknown", "no such interface")):
+                    _linux_capture_state["portal_unavailable"] = True
 
-        # 2) Fallback CLI utilities in exact Wayland / X11 priority order
-        fd, tmp_path = tempfile.mkstemp(suffix=".png", prefix="livin_cap_")
-        os.close(fd)
+        # 2) Fallback CLI utilities in Wayland / X11 priority order (prefer silent/background modes).
+        # Save directly to save_path when requested to avoid extra copies.
+        use_direct = bool(save_path)
+        target_path = os.path.abspath(save_path) if use_direct else None
+        tmp_path = None
+        if use_direct:
+            os.makedirs(os.path.dirname(target_path), exist_ok=True)
+            out_path = target_path
+        else:
+            fd, tmp_path = tempfile.mkstemp(suffix=".png", prefix="livin_cap_")
+            os.close(fd)
+            out_path = tmp_path
+
         try:
             cmds = []
-            if _is_wayland():
+            if wayland:
                 if shutil.which("grim"):
-                    cmds.append(["grim", tmp_path])
-                if shutil.which("gnome-screenshot"):
-                    cmds.append(["gnome-screenshot", "-f", tmp_path])
+                    cmds.append(["grim", out_path])
                 if shutil.which("spectacle"):
-                    cmds.append(["spectacle", "-b", "-n", "-o", tmp_path])
+                    # -b (background/no GUI), -n (no notification)
+                    cmds.append(["spectacle", "-b", "-n", "-o", out_path])
+                if shutil.which("gnome-screenshot"):
+                    # Last-resort on GNOME Wayland (may trigger shutter sound/notification on some versions).
+                    cmds.append(["gnome-screenshot", "-f", out_path])
             else:
                 if shutil.which("scrot"):
-                    cmds.append(["scrot", "-o", tmp_path])
+                    cmds.append(["scrot", "-o", out_path])
                 if shutil.which("import"):
-                    cmds.append(["import", "-window", "root", tmp_path])
+                    cmds.append(["import", "-window", "root", out_path])
                 if shutil.which("gnome-screenshot"):
-                    cmds.append(["gnome-screenshot", "-f", tmp_path])
+                    cmds.append(["gnome-screenshot", "-f", out_path])
 
             for cmd in cmds:
+                tool_name = cmd[0]
+                if tool_name in _linux_capture_state["failed_tools"]:
+                    continue
                 try:
                     res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=10)
-                    if res.returncode == 0 and os.path.exists(tmp_path) and os.path.getsize(tmp_path) > 0:
-                        with open(tmp_path, "rb") as f:
+                    if res.returncode == 0 and os.path.exists(out_path) and os.path.getsize(out_path) > 0:
+                        _linux_capture_state["preferred_backend"] = tool_name
+                        with open(out_path, "rb") as f:
                             return f.read()
                     err_text = res.stderr.decode("utf-8", errors="replace").strip()
-                    if err_text:
-                        last_err = f"{cmd[0]}: {err_text}"
+                    last_err = f"{tool_name}: {err_text or f'exit {res.returncode}'}"
+                    _linux_capture_state["failed_tools"].add(tool_name)
                 except Exception as exc:
-                    last_err = f"{cmd[0]}: {exc}"
+                    last_err = f"{tool_name}: {exc}"
+                    _linux_capture_state["failed_tools"].add(tool_name)
 
             # 3) Final fallback (X11 only): lazy PyAutoGUI
-            if not _is_wayland():
+            if not wayland:
                 try:
                     import io
                     img = _get_pyautogui().screenshot()
                     buf = io.BytesIO()
                     img.save(buf, format="PNG")
-                    return buf.getvalue()
+                    data = buf.getvalue()
+                    if use_direct:
+                        with open(out_path, "wb") as f:
+                            f.write(data)
+                    return data
                 except Exception as exc:
                     last_err = f"pyautogui: {exc}"
 
-            hint = (
-                "Install xdg-desktop-portal + a desktop backend (e.g., xdg-desktop-portal-gtk, "
-                "xdg-desktop-portal-gnome, xdg-desktop-portal-kde, or xdg-desktop-portal-hyprland), "
-                "or a fallback utility (grim / gnome-screenshot / spectacle on Wayland; scrot / imagemagick on X11)."
-            )
+            if wayland:
+                hint = (
+                    "Silent screenshot capture is not available on this Wayland session. "
+                    "Ensure xdg-desktop-portal + xdg-desktop-portal-gnome (or your DE's portal backend) "
+                    "and python package 'dbus-next' are installed, and grant screenshot permission once."
+                )
+            else:
+                hint = (
+                    "Install xdg-desktop-portal + a desktop backend (plus 'dbus-next'), "
+                    "or a silent X11 tool such as 'scrot' or ImageMagick 'import'."
+                )
             raise RuntimeError(f"Linux screenshot failed ({last_err}). {hint}")
         finally:
-            try:
-                if os.path.exists(tmp_path):
-                    os.unlink(tmp_path)
-            except Exception:
-                pass
+            if tmp_path is not None:
+                try:
+                    if os.path.exists(tmp_path):
+                        os.unlink(tmp_path)
+                except Exception:
+                    pass
 
     _VK_TO_KEY = {
         0x08: "backspace",
@@ -1107,24 +1156,24 @@ else:
     def screenshot(region=None, save_path=None):
         import io
         from PIL import Image
-        full_png = _linux_capture_full_png()
         if region is None:
-            data = full_png
-        else:
-            x, y, w, h = region
-            if not all(isinstance(v, int) for v in (x, y, w, h)):
-                raise TypeError("Region values must be integers")
-            if w <= 0 or h <= 0:
-                raise ValueError("Invalid screenshot size")
-            with Image.open(io.BytesIO(full_png)) as img:
-                sw, sh = img.size
-                if x < 0 or y < 0 or x + w > sw or y + h > sh:
-                    raise ValueError("Region outside screen")
-                cropped = img.crop((x, y, x + w, y + h))
-                buf = io.BytesIO()
-                cropped.save(buf, format="PNG")
-                data = buf.getvalue()
+            return _linux_capture_full_png(save_path=save_path)
+        full_png = _linux_capture_full_png()
+        x, y, w, h = region
+        if not all(isinstance(v, int) for v in (x, y, w, h)):
+            raise TypeError("Region values must be integers")
+        if w <= 0 or h <= 0:
+            raise ValueError("Invalid screenshot size")
+        with Image.open(io.BytesIO(full_png)) as img:
+            sw, sh = img.size
+            if x < 0 or y < 0 or x + w > sw or y + h > sh:
+                raise ValueError("Region outside screen")
+            cropped = img.crop((x, y, x + w, y + h))
+            buf = io.BytesIO()
+            cropped.save(buf, format="PNG")
+            data = buf.getvalue()
         if save_path:
+            os.makedirs(os.path.dirname(os.path.abspath(save_path)), exist_ok=True)
             with open(save_path, "wb") as file:
                 file.write(data)
         return data
