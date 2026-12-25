@@ -503,6 +503,76 @@ if IS_WINDOWS:
         sw,sh = get_screen_size()
         if region is None:
             x,y,w,h = 0,0,sw,sh
+        else:
+            x,y,w,h = region
+        if not all(isinstance(v,int) for v in (x,y,w,h)):
+            raise TypeError("Region values must be integers")
+        if w<=0 or h<=0:
+            raise ValueError("Invalid screenshot size")
+        if x<0 or y<0 or x+w>sw or y+h>sh:
+            raise ValueError("Region outside screen")
+        screen_dc = None
+        memory_dc = None
+        bitmap = None
+        old_object = None
+        try:
+            screen_dc = user32.GetDC(None)
+            if not screen_dc:
+                raise RuntimeError("GetDC failed")
+            memory_dc = gdi32.CreateCompatibleDC(screen_dc)
+            if not memory_dc:
+                raise RuntimeError("CreateCompatibleDC failed")
+            info = BITMAPINFO()
+            info.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+            info.bmiHeader.biWidth = w
+            info.bmiHeader.biHeight = -h
+            info.bmiHeader.biPlanes = 1
+            info.bmiHeader.biBitCount = 32
+            info.bmiHeader.biCompression = 0
+            bits = ctypes.c_void_p()
+            bitmap = gdi32.CreateDIBSection(
+                screen_dc,ctypes.byref(info),
+                0,ctypes.byref(bits),None,0
+            )
+            if not bitmap or not bits.value:
+                raise RuntimeError("CreateDIBSection failed")
+            old_object = gdi32.SelectObject(memory_dc,bitmap)
+            if not old_object or old_object==ctypes.c_void_p(-1).value:
+                old_object = None
+                raise RuntimeError("SelectObject failed")
+            success = gdi32.BitBlt(
+                memory_dc,0,0,w,h,
+                screen_dc,x,y,0x00CC0020|0x40000000
+            )
+            if not success:
+                raise RuntimeError("BitBlt failed")
+            gdi32.GdiFlush()
+            pixels = ctypes.string_at(bits,w*h*4)
+        finally:
+            if old_object:
+                gdi32.SelectObject(memory_dc,old_object)
+            if bitmap:
+                gdi32.DeleteObject(bitmap)
+            if memory_dc:
+                gdi32.DeleteDC(memory_dc)
+            if screen_dc:
+                user32.ReleaseDC(None,screen_dc)
+        image = _bgra_to_png(pixels,w,h)
+        if save_path:
+            with open(save_path,"wb") as file:
+                file.write(image)
+        return image
+    def screenshot_base64(region=None):
+        image = screenshot(region)
+        return base64.b64encode(image).decode("utf-8")
+    def screenshot_region(x1,y1,x2,y2,save_path=None):
+        return screenshot(
+            region=(x1,y1,x2-x1,y2-y1),
+            save_path=save_path
+        )
+    def crop_to_screen(x,y,region):
+        left,top,width,height = region
+        return left+x,top+y
 def _resolve_capture_region(region=None) -> tuple[int, int, int, int]:
     sw, sh = get_screen_size()
     if region is None:
