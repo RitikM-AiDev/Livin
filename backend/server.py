@@ -184,7 +184,18 @@ def run_task(message=None, provider=None, model=None, max_cycles=1000, on_step=N
         # 3. Extract and execute tools one by one
         actions = extract_actions(response)
         results = execute_tools(actions)
-        if any(r.get("status") == "success" for r in results):
+        # Only count real task-performing actions (not just task_view/show_desktop/move_cursor/wait) toward completion
+        for act, res in zip(actions, results):
+            if res.get("status") != "success":
+                continue
+            fname = act.get("function_name")
+            aargs = act.get("arguments") or {}
+            if fname in ("move_cursor", "wait"):
+                continue
+            if fname == "run_shortcut" and str(aargs.get("name", "")).lower() in ("task_view", "show_desktop"):
+                continue
+            if fname == "press_keys" and {str(k).lower() for k in (aargs.get("keys") or [])} in ({"win", "tab"}, {"win", "d"}):
+                continue
             executed_any_tool = True
         sw, sh = livin_tools.get_screen_size()
         for act in actions:

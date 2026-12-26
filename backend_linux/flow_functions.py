@@ -56,8 +56,8 @@ CHAT_HISTORY_FILE = MEMORY_DIR / "chat_history.json"
 
 SYSTEM_PROMPT = (
     ENHANCE_SYSTEM_PROMPT.replace("__CURRENT_OS__", platform.system())
-    + "\n- LINUX SHORTCUTS: Only Ctrl+T (new browser tab), Ctrl+Shift+` (new terminal tab), Ctrl+C/Ctrl+Shift+C (copy), and Ctrl+V/Ctrl+Shift+V (paste) are allowed on Linux. Click visible UI elements for everything else.\n"
-    + "- TARGET APP NOT VISIBLE: NEVER click Minimize ('—') or Close ('×') buttons unless the user explicitly tells you to! Click the visible Activities/Overview button to see if the target app is already open and switch to it, or launch it from the app launcher.\n"
+    + "\n- LINUX SHORTCUTS: Only Win (alone, to view all open windows/tabs), Win+D (show desktop), Ctrl+T (new browser tab), Ctrl+Shift+` (new terminal tab), Ctrl+C/Ctrl+Shift+C (copy), and Ctrl+V/Ctrl+Shift+V (paste) are allowed on Linux. Click visible UI elements for everything else.\n"
+    + "- TARGET APP NOT VISIBLE (LINUX): NEVER click Minimize ('—'), Maximize ('□'), Restore ('❐'), or Close ('×') buttons unless the user explicitly tells you to! On Cycle 1, press Win alone (press_key 'win') to see all currently running windows/tabs. If the target app IS visible there, click it directly and DO NOT press Win+D! ONLY if it is NOT running, press Win+D (press_keys ['win', 'd']) to go to the desktop, then double_click the target app/file.\n"
     + "- TERMINAL REQUEST IS NOT COMPLETION: Seeing 'You sent: <task>' in the Livin terminal does NOT mean the task is done. Actually execute the task and verify the real result on screen.\n"
 )
 

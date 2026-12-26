@@ -59,7 +59,13 @@ def run_task(message=None, provider=None, model=None, max_cycles=1000, on_step=N
         except Exception:
             ratio = None
         if ratio is None:
-            screen_note = "Initial screenshot."
+            screen_note = (
+                "Initial screenshot (CYCLE 1 — MANDATORY ON LINUX): Return ONLY press_key {'key': 'win'} by itself "
+                "so the next screenshot shows all currently running windows/tabs. DO NOT press Win+D in the same step! "
+                "On the next screenshot, scan ALL open windows: if the target app appears ANYWHERE, click it directly "
+                "and DO NOT press Win+D! Only press Win+D (press_keys ['win', 'd']) if the target app is NOT running. "
+                "NEVER click top-right Minimize (—), Maximize (□), Restore (❐), or Close (×) buttons unless explicitly asked!"
+            )
         elif ratio < 0.015:
             screen_note = f"Screen barely changed ({ratio:.3f}); previous click/action may have missed the real button."
             if repeat_click_count >= 1:
@@ -179,7 +185,18 @@ def run_task(message=None, provider=None, model=None, max_cycles=1000, on_step=N
         # 3. Extract and execute tools one by one
         actions = extract_actions(response)
         results = execute_tools(actions)
-        if any(r.get("status") == "success" for r in results):
+        # Only count real task-performing actions (not just win/win+d/move_cursor/wait) toward completion
+        for act, res in zip(actions, results):
+            if res.get("status") != "success":
+                continue
+            fname = act.get("function_name")
+            aargs = act.get("arguments") or {}
+            if fname in ("move_cursor", "wait"):
+                continue
+            if fname == "press_key" and str(aargs.get("key", "")).lower() in ("win", "91", "super"):
+                continue
+            if fname == "press_keys" and {str(k).lower() for k in (aargs.get("keys") or [])} <= {"win", "d", "91", "68"}:
+                continue
             executed_any_tool = True
         sw, sh = livin_tools.get_screen_size()
         for act in actions:
