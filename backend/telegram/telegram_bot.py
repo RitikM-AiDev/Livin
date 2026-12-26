@@ -55,7 +55,7 @@ def _verify_bot_token() -> None:
 
 def _cancel_all_tasks(chat_id: int | None = None) -> None:
     try:
-        requests.post(f"{SERVER_URL}/api/runs/stop-all", timeout=5)
+        _LOCAL_HTTP.post(f"{SERVER_URL}/api/runs/stop-all", timeout=5)
     except Exception as exc:
         print(f"[Telegram] stop-all request failed: {exc}")
     with stop_lock:
@@ -93,6 +93,26 @@ def send_telegram_message(chat_id: int, text: str) -> None:
                 print(f"Telegram sendMessage failed ({resp.status_code}): {resp.text}")
         except requests.RequestException as exc:
             print(f"Failed to send Telegram message: {exc}")
+
+
+def send_telegram_photo_proof(chat_id: int, caption: str) -> bool:
+    """Capture a fresh in-memory screenshot and send it to Telegram as proof."""
+    try:
+        from tools import screenshot as capture_png
+        png_bytes = capture_png(region=None, save_path=None)
+        if not png_bytes:
+            return False
+        short_caption = str(caption or "Done.").strip()[:1000]
+        resp = requests.post(
+            f"{URL}/sendPhoto",
+            data={"chat_id": chat_id, "caption": short_caption},
+            files={"photo": ("proof.png", png_bytes, "image/png")},
+            timeout=25,
+        )
+        return resp.ok
+    except Exception as exc:
+        print(f"Failed to send Telegram proof screenshot: {exc}")
+        return False
 
 
 def _run_via_server(chat_id: int, text: str) -> None:
@@ -165,15 +185,20 @@ def _run_via_server(chat_id: int, text: str) -> None:
         if active_runs.get(chat_id) == run_id:
             active_runs.pop(chat_id, None)
 
-    body = final_message or last_reason or "Task completed successfully."
+    body = final_message or last_reason or "Your task is done."
     if final_status == "completed":
-        reply = f"✅ Completed:\n\n{body}"
+        reply = f"✅ Done: {body}"
+        if not send_telegram_photo_proof(chat_id, reply):
+            send_telegram_message(chat_id, reply)
+    elif final_status == "stopped":
+        reply = "■ Task stopped."
+        send_telegram_message(chat_id, reply)
     else:
-        reply = f"[{final_status.upper()}]\n\n{body}"
+        reply = f"⚠ Could not finish: {body}"
+        send_telegram_message(chat_id, reply)
     print(f"[Telegram {chat_id}] {reply}")
-    send_telegram_message(chat_id, reply)
     try:
-        requests.post(
+        _LOCAL_HTTP.post(
             f"{SERVER_URL}/api/telegram/incoming",
             json={"chatId": chat_id, "text": reply},
             timeout=2,
@@ -189,13 +214,17 @@ def _run_direct(chat_id: int, text: str, stop_event: threading.Event) -> None:
     status = (outcome or {}).get("status", "completed")
     message = (outcome or {}).get("message", "Task finished.")
     if status == "completed":
-        send_telegram_message(chat_id, f"Completed:\n\n{message}")
+        reply = f"✅ Done: {message}"
+        if not send_telegram_photo_proof(chat_id, reply):
+            send_telegram_message(chat_id, reply)
+    elif status == "stopped":
+        send_telegram_message(chat_id, "■ Task stopped.")
     else:
-        send_telegram_message(chat_id, f"[{status.upper()}]\n\n{message}")
+        send_telegram_message(chat_id, f"⚠ Could not finish: {message}")
 
 
 def handle_task(chat_id: int, text: str, stop_event: threading.Event) -> None:
-    send_telegram_message(chat_id, f"Executing: {text}")
+    send_telegram_message(chat_id, "Working on it...")
     try:
         _run_via_server(chat_id, text)
     except requests.RequestException as exc:

@@ -85,13 +85,19 @@ def _stop_all_runs() -> list[str]:
     stopped = []
     with runs_lock:
         for rid, run in active_runs.items():
-            if run.get("status") == "running" or not run["stopEvent"].is_set():
-                run["stopEvent"].set()
+            run["stopEvent"].set()
+            if run.get("status") != "stopped":
                 run["status"] = "stopped"
                 _push_run_event(run, {
                     "type": "stopped",
                     "status": "stopped",
-                    "message": "Stopped by /stop command.",
+                    "message": "Cancelled by /stop.",
+                    "timestamp": _now_iso(),
+                })
+                _push_run_event(run, {
+                    "type": "done",
+                    "status": "stopped",
+                    "message": "Cancelled by /stop.",
                     "timestamp": _now_iso(),
                 })
                 stopped.append(rid)

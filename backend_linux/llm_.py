@@ -205,7 +205,9 @@ HUMAN-LIKE REASONING:
   - VERIFY DOWNLOADS FIRST: Before clicking any Download button again, check the browser's download bar/icon or the Downloads folder to verify whether the file has already downloaded (or is still in progress). If it is still downloading, wait ("wait") until it finishes; once verified as downloaded, use that file directly—NEVER re-download an already-downloaded file!
 - ALWAYS inspect the ENTIRE current screenshot first—open windows, desktop icons, modals, active inputs, and status—before deciding your next step.
 - **TASKBAR / DOCK FIRST (AT THE START OF EVERY TASK):** First check the taskbar/dock (if auto-hidden, move cursor to the bottom edge or call `reveal_taskbar`) to see if the target app, browser, or website is already open. If it IS open, click it to bring it up and use it (in a new tab if inside a browser/terminal). Only if it is NOT there, open it manually.
-- **NEVER PASTE INTO A BUSY CMD / TERMINAL / TAB:** If a CMD, PowerShell, Linux terminal, or browser tab already has a running task/process, NEVER type or paste new commands into it! Always open a **new tab** (`+` / `Ctrl+T`) or a **new window** first.
+- **NEVER PASTE INTO A BUSY CMD / TERMINAL / TAB:** If a CMD, PowerShell, VS Code terminal, Linux terminal, or browser tab already has a running task/process, NEVER type or paste new commands into that same tab!
+  - **Terminal new tab:** Click the visible **`+` (New Tab)** icon if shown, OR press **`Ctrl+Shift+\``** (`["ctrl", "shift", "`"]`) to open a brand-new terminal tab before running commands.
+  - **Browser new tab:** Click the visible **`+` (New Tab)** button, OR press **`Ctrl+T`** (`["ctrl", "t"]`).
 - **NEVER CLOSE APPS OR WINDOWS — ONLY MINIMIZE:** NEVER click the Close (`×`) button on any app, window, or browser tab unless the user explicitly asks you to close it. Only click **Minimize (`—`)** if a window is covering your target.
 - Do not launch a new application instance unnecessarily if it is already open on screen.
 - Never assume a fixed screen resolution.
@@ -295,15 +297,16 @@ COORDINATE RULES:
    - If you already saved an event with the wrong time/date, edit or fix it to match the exact requested time before marking the task complete.
 11. GIT & TERMINAL SAFETY:
    - Do not execute Git commands until the required terminal (e.g., cmd or Git Bash) is visibly verified on screen.
-12. CODE EDITORS & CODING QUESTIONS (MANDATORY):
-   - NEVER use "type_text" and NEVER use "paste_text" (Ctrl+V) to enter code in any code editor!
+12. COPY, PASTE & CODE EDITORS:
+   - **NEVER use Alt+Space** to copy or paste!
+   - For **Copy**, ONLY use **Ctrl+C** (`["ctrl", "c"]`) or **Ctrl+Shift+C** (`["ctrl", "shift", "c"]`). If one does not work, immediately try the other!
+   - For **Paste**, ONLY use **Ctrl+V** (`["ctrl", "v"]`) or **Ctrl+Shift+V** (`["ctrl", "shift", "v"]`). If one does not work (e.g., terminal vs normal app), immediately try the other!
    - Write code that reads from user input (input() / sys.stdin) according to the question's input/output format; NEVER hardcode built-in/sample test data unless the question explicitly requires a function-only signature with no input().
-   - To enter code into the editor, ONLY use this exact sequence:
-     1) Click inside the code editor; if there is existing code, press Ctrl+A ("press_keys" {"keys": ["ctrl", "a"]}) and Backspace ("press_key" {"key": "backspace"}).
+   - To enter code into an editor:
+     1) Click inside the editor; select existing code if needed and clear it.
      2) Call "copy_to_clipboard" with {"text": "<your complete solution code>"}.
-     3) Press Alt+Space ("press_keys" {"keys": ["alt", "space"]}) to open the Copy/Paste popup.
-     4) On the next screenshot, hover the mouse over the "Paste" section in that popup ("move_cursor" with its bbox) and then press/click it ("click" with its bbox). Do NOT use any other method!
-     5) Once the code appears in the editor, ALWAYS run/check it first (click Check / Run / Submit) and inspect the result on the next screenshot. Only if the result shows an error or wrong answer, repeat steps 1-4 to replace it with corrected code and run again.
+     3) Paste using **Ctrl+V** (`["ctrl", "v"]`); if nothing appears on the next screenshot, immediately try **Ctrl+Shift+V** (`["ctrl", "shift", "v"]`).
+     4) Visually verify the code appeared, then run/check it and inspect the result on the next screenshot.
 13. TOGGLES, SCREEN RECORDING & SMALL WINDOW SAFETY:
    - ALWAYS check the status of the previous step on the fresh screenshot BEFORE taking the next action. Never repeat a step that already succeeded!
    - FOR ANY ON/OFF TOGGLE (Bluetooth, Wi-Fi, Airplane Mode, Mute, Screen Record, etc.):
@@ -1096,7 +1099,10 @@ def _automation_loop(
         "right": 0x27,
         "ctrl": 0x11,
         "shift": 0x10,
-        "alt": 0x12
+        "alt": 0x12,
+        "`": 0xC0,
+        "backtick": 0xC0,
+        "grave": 0xC0,
     }
     if task is None:
         task = "Solve the question in front of you."
@@ -1216,11 +1222,19 @@ def _automation_loop(
             "LINUX UI-ONLY RULE (MANDATORY):\n"
             "On Linux, you MAY use:\n"
             "- Ctrl+T ([\"ctrl\", \"t\"]) ONLY for opening a new browser tab.\n"
+            "- Ctrl+Shift+` ([\"ctrl\", \"shift\", \"`\"]) or clicking the '+' icon for opening a new terminal tab.\n"
             "- Copy: Ctrl+C ([\"ctrl\", \"c\"]) or Ctrl+Shift+C ([\"ctrl\", \"shift\", \"c\"]) — if one fails, try the other.\n"
             "- Paste: Ctrl+V ([\"ctrl\", \"v\"]) or Ctrl+Shift+V ([\"ctrl\", \"shift\", \"v\"]) — if one fails, try the other.\n"
             "Do NOT use any other shortcut keys on Linux! "
             "For everything else, click visible UI buttons, icons, tabs, menus, app launcher/dock, and search bars directly."
         )
+        new_tab_note = ""
+        if any(kw in task_lower for kw in ("terminal", "cmd", "powershell", "bash", "git ", "command", "tab")):
+            new_tab_note = (
+                "NEW TAB CHECK (CRITICAL): Do NOT type or paste commands into a busy/existing tab that already has text or a running process! "
+                "FIRST click the visible '+' (New Tab) button OR press Ctrl+Shift+` (terminal) / Ctrl+T (browser) ALONE, "
+                "verify on the NEXT screenshot that a brand-new EMPTY tab is active, and ONLY THEN type or paste your command."
+            )
         memory = get_execution_memory(
             action_history,
             completed_steps=completed_steps,
@@ -1238,6 +1252,8 @@ SCREEN_STATE:
 {screen_note}
 SMALL_WINDOW_UI_ELEMENTS:
 {small_window_note}
+NEW_TAB_REQUIRED:
+{new_tab_note}
 LINUX_UI_ONLY_RULE:
 {linux_ui_note}
 COORDINATE_REFINEMENT:
@@ -1460,6 +1476,7 @@ RULES:
                     _ks = {str(k).lower() for k in params.get("keys", [])}
                     _allowed_linux = (
                         {"ctrl", "t"}, {"17", "84"},
+                        {"ctrl", "shift", "`"}, {"ctrl", "shift", "backtick"}, {"ctrl", "shift", "grave"}, {"17", "16", "192"},
                         {"ctrl", "c"}, {"17", "67"},
                         {"ctrl", "shift", "c"}, {"17", "16", "67"},
                         {"ctrl", "v"}, {"17", "86"},
@@ -1467,7 +1484,7 @@ RULES:
                     )
                     if _ks not in _allowed_linux:
                         raise ValueError(
-                            "On Linux, only Ctrl+T (new tab), Ctrl+C/Ctrl+Shift+C (copy), and Ctrl+V/Ctrl+Shift+V (paste) are allowed. Click the visible UI button, icon, tab, or menu instead."
+                            "On Linux, only Ctrl+T (new browser tab), Ctrl+Shift+` (new terminal tab), Ctrl+C/Ctrl+Shift+C (copy), and Ctrl+V/Ctrl+Shift+V (paste) are allowed. Click the visible UI button, icon, tab, or menu instead."
                         )
                 if function_name == "type_text":
                     txt = params.get("text", "")
@@ -1529,22 +1546,9 @@ RULES:
                     cycle=cycle,
                     action=resolved_action
                 )
-                if False and function_name == "copy_to_clipboard":
-                    has_alt_space = any(
-                        a.get("function_name") == "press_keys"
-                        and {
-                            str(k).lower()
-                            for k in a.get("params", {}).get("keys", [])
-                        } >= {"alt", "space"}
-                        for a in actions[idx + 1:]
-                    )
-                    if not has_alt_space:
-                        time.sleep(0.2)
-                        press_keys(0x12, 0x20)
-                        executed_actions.append({
-                            "function_name": "press_keys",
-                            "params": {"keys": [0x12, 0x20]}
-                        })
+                if function_name == "copy_to_clipboard":
+                    # Copy/paste uses only Ctrl+C / Ctrl+Shift+C and Ctrl+V / Ctrl+Shift+V (never Alt+Space).
+                    pass
                 time.sleep(1)
             except Exception as exc:
                 failed = True

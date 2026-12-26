@@ -82,6 +82,7 @@ class LivinApp(App):
             background: #1A1813; border: round #3A3420; }
     #menu > .option-list--option-highlighted {
         background: #F2CB4E; color: #121212; text-style: bold; }
+    #thinking { display: none; height: 1; background: #1A1813; color: #F2CB4E; padding: 0 2; }
     #command { margin: 0 2; background: #121110; border: round #F2CB4E; }
     #statusbar { height: 1; background: #1A1813; color: #A8A08A; padding: 0 2; }
     """
@@ -107,6 +108,7 @@ class LivinApp(App):
                 yield Static("● setup", id="state")
             yield RichLog(id="logs", markup=True, wrap=True)
             yield OptionList(id="menu")
+            yield Static("", id="thinking")
             yield Input(placeholder="Enter a task, or / for commands", id="command")
             yield Static("↑↓ move · enter select · esc close · ctrl+q quit", id="statusbar")
 
@@ -192,11 +194,23 @@ class LivinApp(App):
         except Exception:
             pass
 
+    def _set_thinking(self, text: str | None) -> None:
+        bar = self.query_one("#thinking", Static)
+        if text:
+            short = " ".join(str(text).split())
+            if len(short) > 100:
+                short = short[:97].rstrip() + "..."
+            bar.update(f"[{GOLD}]◐[/] [{MUTED}]Thinking:[/] {escape(short)}")
+            bar.display = True
+        else:
+            bar.update("")
+            bar.display = False
+
     def _submit_task_to_llm(self, task: str) -> None:
         self._ensure_server_running()
         provider = get_active_provider() or "gemini"
         self._set_state("running", GOLD)
-        self.log_line(f"  [{MUTED}]Dispatching task to {escape(provider)}...[/]")
+        self._set_thinking("Starting...")
         threading.Thread(target=self._run_task_worker, args=(task, provider), daemon=True).start()
 
     def _run_task_direct(self, task: str, provider: str) -> None:
@@ -204,33 +218,27 @@ class LivinApp(App):
         import llm_
         stop_ev = threading.Event()
         self._direct_stop_event = stop_ev
-        self.call_from_thread(self.log_line, f"  [{GOLD}]![/] Running task directly ({escape(provider)})...")
 
         def on_ev(ev: dict):
             etype = ev.get("type")
             if etype == "cycle_start":
-                self.call_from_thread(
-                    self.log_line,
-                    f"\n[{MUTED}]--- Cycle {ev.get('cycle')}/{ev.get('max_cycles')} ---[/]",
-                )
+                self.call_from_thread(self._set_thinking, f"Checking screen (step {ev.get('cycle')})...")
             elif etype == "plan":
-                reason = (ev.get("result") or {}).get("reason")
-                if reason:
-                    self.call_from_thread(self.log_line, f"  {escape(reason)}")
+                res = ev.get("result") or {}
+                step = res.get("current_step") or res.get("reason")
+                if step:
+                    self.call_from_thread(self._set_thinking, step)
             elif etype == "action":
-                fn = (ev.get("action") or {}).get("function_name", "action")
-                self.call_from_thread(self.log_line, f"  [{GOLD}]→[/] {escape(fn)}")
-            elif etype == "action_error":
-                self.call_from_thread(
-                    self.log_line,
-                    f"  [{RED}]✗[/] {escape(str(ev.get('function_name')))}: {escape(str(ev.get('error')))}",
-                )
-            elif etype == "error":
-                self.call_from_thread(self.log_line, f"  [{RED}]![/] {escape(str(ev.get('message')))}")
+                fn = (ev.get("action") or {}).get("function_name", "working")
+                self.call_from_thread(self._set_thinking, f"Doing: {fn}")
             elif etype == "completed":
-                self.call_from_thread(self.log_line, f"\n[{GREEN}]✓ Completed:[/] {escape(str(ev.get('message') or ''))}")
+                msg = str(ev.get("message") or "Task completed.")
+                self.call_from_thread(self.log_line, f"[{GREEN}]✓ Done:[/] {escape(msg)}")
             elif etype == "stopped":
-                self.call_from_thread(self.log_line, f"\n[{GOLD}][STOPPED][/] {escape(str(ev.get('message') or ''))}")
+                msg = str(ev.get("message") or "Task stopped.")
+                self.call_from_thread(self.log_line, f"[{GOLD}]■ Stopped:[/] {escape(msg)}")
+            elif etype == "error":
+                self.call_from_thread(self.log_line, f"[{RED}]✗ Error:[/] {escape(str(ev.get('message')))}")
 
         try:
             llm_.automation(task=task, provider=provider, max_cycles=100, on_event=on_ev, stop_event=stop_ev)
@@ -278,7 +286,6 @@ class LivinApp(App):
             msg_res.raise_for_status()
             run_id = msg_res.json()["runId"]
             self.active_run_id = run_id
-            self.call_from_thread(self.log_line, f"  [{MUTED}]Started run {run_id[:8]} ({escape(provider)})[/]")
 
             with _LOCAL_HTTP.get(f"{SERVER_URL}/api/runs/{run_id}/events", stream=True, timeout=600) as stream:
                 for raw_line in stream.iter_lines(chunk_size=1, decode_unicode=True):
@@ -287,45 +294,34 @@ class LivinApp(App):
                     ev = json.loads(raw_line[6:])
                     etype = ev.get("type")
                     if etype == "cycle_start":
-                        self.call_from_thread(
-                            self.log_line,
-                            f"\n[{MUTED}]--- Cycle {ev.get('cycle')}/{ev.get('max_cycles')} ---[/]",
-                        )
+                        self.call_from_thread(self._set_thinking, f"Checking screen (step {ev.get('cycle')})...")
                     elif etype == "plan":
-                        reason = (ev.get("result") or {}).get("reason")
-                        if reason:
-                            self.call_from_thread(self.log_line, f"  {escape(reason)}")
+                        res = ev.get("result") or {}
+                        step = res.get("current_step") or res.get("reason")
+                        if step:
+                            self.call_from_thread(self._set_thinking, step)
                     elif etype == "action":
-                        act = ev.get("action") or {}
-                        fn = act.get("function_name", "action")
-                        self.call_from_thread(self.log_line, f"  [{GOLD}]→[/] {escape(fn)}")
-                    elif etype == "action_error":
-                        self.call_from_thread(
-                            self.log_line,
-                            f"  [{RED}]✗[/] {escape(str(ev.get('function_name')))}: {escape(str(ev.get('error')))}",
-                        )
+                        fn = (ev.get("action") or {}).get("function_name", "working")
+                        self.call_from_thread(self._set_thinking, f"Doing: {fn}")
+                    elif etype == "waiting":
+                        self.call_from_thread(self._set_thinking, str(ev.get("message") or "Waiting..."))
                     elif etype == "error":
-                        self.call_from_thread(
-                            self.log_line,
-                            f"  [{RED}]![/] {escape(str(ev.get('message')))}",
-                        )
-                    elif etype in ("info", "waiting", "stopped"):
-                        self.call_from_thread(
-                            self.log_line,
-                            f"  [{MUTED}]{escape(str(ev.get('message') or etype))}[/]",
-                        )
+                        self.call_from_thread(self.log_line, f"[{RED}]✗ Error:[/] {escape(str(ev.get('message')))}")
                     elif etype == "done":
                         status = ev.get("status", "completed")
-                        msg = ev.get("message") or ""
+                        msg = str(ev.get("message") or "").strip()
                         if status == "completed":
-                            self.call_from_thread(self.log_line, f"\n[{GREEN}]✓ Completed:[/] {escape(msg)}")
+                            self.call_from_thread(self.log_line, f"[{GREEN}]✓ Done:[/] {escape(msg or 'Task completed.')}")
+                        elif status == "stopped":
+                            self.call_from_thread(self.log_line, f"[{GOLD}]■ Stopped:[/] {escape(msg or 'Task stopped.')}")
                         else:
-                            self.call_from_thread(self.log_line, f"\n[{GOLD}][{escape(status.upper())}][/] {escape(msg)}")
+                            self.call_from_thread(self.log_line, f"[{RED}]✗ Failed:[/] {escape(msg or status)}")
                         break
         except Exception as exc:
             self.call_from_thread(self.log_line, f"[{RED}]✗ Task error:[/] {escape(str(exc))}")
         finally:
             self.active_run_id = None
+            self.call_from_thread(self._set_thinking, None)
             self.call_from_thread(self._set_state, "ready", GREEN)
 
     def log_line(self, text: str) -> None:
@@ -700,12 +696,13 @@ class LivinApp(App):
         if command == "/stop":
             if getattr(self, "_direct_stop_event", None) is not None:
                 self._direct_stop_event.set()
+            self._set_thinking(None)
+            self._set_state("ready", GREEN)
             try:
                 res = _LOCAL_HTTP.post(f"{SERVER_URL}/api/runs/stop-all", timeout=5)
                 if res.ok:
-                    ids = res.json().get("stoppedRunIds", [])
                     self.active_run_id = None
-                    self.log_line(f"[{GREEN}]✓[/] Stopped all tasks ({len(ids)} cancelled).")
+                    self.log_line(f"[{GREEN}]✓[/] All tasks cancelled and stopped.")
                 else:
                     self.log_line(f"[{RED}]✗[/] Could not stop tasks (HTTP {res.status_code}).")
             except Exception as exc:

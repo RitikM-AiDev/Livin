@@ -772,7 +772,7 @@ def stop_screen_recording() -> dict:
         "region": list(region) if region else None,
         "frames": frames,
         "error": error,
-    }
+    }/
 
 
 def serper_search(query: str, num: int = 5) -> dict:

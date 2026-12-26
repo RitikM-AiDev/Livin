@@ -244,6 +244,7 @@ _VK_TO_KEY = {
     0x2E: "delete",
     0x5B: "win",
     0x5C: "winright",
+    0xC0: "`",
 }
 
 
@@ -272,6 +273,7 @@ def press_keys(*keys, delay: float = 0.05) -> None:
     names = [_vk_to_name(k) for k in keys]
     _allowed = (
         {"ctrl", "t"},
+        {"ctrl", "shift", "`"},
         {"ctrl", "c"},
         {"ctrl", "shift", "c"},
         {"ctrl", "v"},
@@ -279,7 +281,7 @@ def press_keys(*keys, delay: float = 0.05) -> None:
     )
     if set(names) not in _allowed:
         raise RuntimeError(
-            "Only Ctrl+T (new tab), Ctrl+C/Ctrl+Shift+C (copy), and Ctrl+V/Ctrl+Shift+V (paste) shortcuts are allowed on Linux. "
+            "Only Ctrl+T (new browser tab), Ctrl+Shift+` (new terminal tab), Ctrl+C/Ctrl+Shift+C (copy), and Ctrl+V/Ctrl+Shift+V (paste) shortcuts are allowed on Linux. "
             "For everything else, click the visible UI button, icon, tab, or menu."
         )
     pg = _get_pyautogui()
