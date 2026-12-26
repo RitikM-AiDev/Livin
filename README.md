@@ -164,46 +164,6 @@ flowchart TD
 
 ---
 
-## 🚀 Quick Start
-
-### 1. Configure `.env`
-
-Create a `.env` file in the project root with whichever provider key(s) you use:
-
-```env
-GEMINI_API_KEY=your_gemini_key
-GROQ_API_KEY=your_groq_key
-OPENAI_API_KEY=your_openai_key
-HF_TOKEN=your_hf_token
-OPENROUTER_API_KEY=your_openrouter_key
-```
-
-### 2. Run the React Frontend + Backend API
-
-**Terminal 1 — Start the Python backend (`http://127.0.0.1:8000`):**
-
-```powershell
-.\venv\Scripts\python.exe server.py
-```
-
-**Terminal 2 — Start the React dashboard (`http://localhost:5173`):**
-
-```powershell
-cd frontend
-npm install
-npm run dev
-```
-
-Open **http://localhost:5173** in your browser and start commanding JARVIS.
-
-### 3. Or Run Standalone in CLI
-
-```powershell
-.\venv\Scripts\python.exe llm_.py
-```
-
----
-
 ## 🚀 Installation Guide
 
 Choose your operating system below. Both installers create an isolated Python environment, preserve your saved `.livin_data/` keys on updates/reinstalls, and add the `livin` command to your `PATH`.
