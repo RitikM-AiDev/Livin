@@ -8,6 +8,7 @@ Screenshot:      pyautogui.screenshot() -> PNG bytes (with optional region crop)
 
 from __future__ import annotations
 
+import display_fix  # noqa: F401
 import io
 import os
 import shutil

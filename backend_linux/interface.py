@@ -1,3 +1,4 @@
+import display_fix  # noqa: F401
 import atexit
 import json
 import os

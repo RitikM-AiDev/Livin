@@ -1,3 +1,4 @@
+import display_fix  # noqa: F401
 import json
 import os
 import queue
