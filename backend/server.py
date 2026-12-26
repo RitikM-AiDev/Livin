@@ -709,6 +709,10 @@ def _start_telegram_bot():
 
 
 def main():
+    try:
+        sys.stdout.reconfigure(line_buffering=True)
+    except Exception:
+        pass
     # Telegram bot stays OFF by default until started via /teleConnect (POST /api/telegram/start).
     server = ThreadingHTTPServer(("127.0.0.1", PORT), LivinHandler)
     print(f"Livin backend server running at http://127.0.0.1:{PORT}")

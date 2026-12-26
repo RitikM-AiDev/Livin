@@ -20,6 +20,8 @@ SERVER_SCRIPT = BACKEND_DIR / "server.py"
 SERVER_LOG = BACKEND_DIR.parent / ".livin_data" / "server.log"
 SERVER_PORT = int(os.getenv("LIVIN_PORT", "47321"))
 SERVER_URL = os.getenv("LIVIN_SERVER_URL", f"http://127.0.0.1:{SERVER_PORT}").rstrip("/")
+_LOCAL_HTTP = requests.Session()
+_LOCAL_HTTP.trust_env = False
 
 from setup_store import (
     CONFIG_FILE,
@@ -118,7 +120,7 @@ class LivinApp(App):
 
     def _is_server_alive(self) -> bool:
         try:
-            resp = requests.get(f"{SERVER_URL}/api/status", timeout=1.0)
+            resp = _LOCAL_HTTP.get(f"{SERVER_URL}/api/status", timeout=1.0)
             return resp.ok
         except Exception:
             return False
@@ -194,19 +196,60 @@ class LivinApp(App):
         self._ensure_server_running()
         provider = get_active_provider() or "gemini"
         self._set_state("running", GOLD)
+        self.log_line(f"  [{MUTED}]Dispatching task to {escape(provider)}...[/]")
         threading.Thread(target=self._run_task_worker, args=(task, provider), daemon=True).start()
+
+    def _run_task_direct(self, task: str, provider: str) -> None:
+        """Fallback when server.py HTTP is unavailable: run llm_.automation directly in background thread."""
+        import llm_
+        stop_ev = threading.Event()
+        self._direct_stop_event = stop_ev
+        self.call_from_thread(self.log_line, f"  [{GOLD}]![/] Running task directly ({escape(provider)})...")
+
+        def on_ev(ev: dict):
+            etype = ev.get("type")
+            if etype == "cycle_start":
+                self.call_from_thread(
+                    self.log_line,
+                    f"\n[{MUTED}]--- Cycle {ev.get('cycle')}/{ev.get('max_cycles')} ---[/]",
+                )
+            elif etype == "plan":
+                reason = (ev.get("result") or {}).get("reason")
+                if reason:
+                    self.call_from_thread(self.log_line, f"  {escape(reason)}")
+            elif etype == "action":
+                fn = (ev.get("action") or {}).get("function_name", "action")
+                self.call_from_thread(self.log_line, f"  [{GOLD}]→[/] {escape(fn)}")
+            elif etype == "action_error":
+                self.call_from_thread(
+                    self.log_line,
+                    f"  [{RED}]✗[/] {escape(str(ev.get('function_name')))}: {escape(str(ev.get('error')))}",
+                )
+            elif etype == "error":
+                self.call_from_thread(self.log_line, f"  [{RED}]![/] {escape(str(ev.get('message')))}")
+            elif etype == "completed":
+                self.call_from_thread(self.log_line, f"\n[{GREEN}]✓ Completed:[/] {escape(str(ev.get('message') or ''))}")
+            elif etype == "stopped":
+                self.call_from_thread(self.log_line, f"\n[{GOLD}][STOPPED][/] {escape(str(ev.get('message') or ''))}")
+
+        try:
+            llm_.automation(task=task, provider=provider, max_cycles=100, on_event=on_ev, stop_event=stop_ev)
+        finally:
+            if getattr(self, "_direct_stop_event", None) is stop_ev:
+                self._direct_stop_event = None
 
     def _run_task_worker(self, task: str, provider: str) -> None:
         try:
-            for _ in range(30):
+            for _ in range(20):
                 if self._is_server_alive():
                     break
-                time.sleep(0.3)
+                time.sleep(0.25)
             if not self._is_server_alive():
-                raise RuntimeError(f"Backend server is not reachable at {SERVER_URL}")
+                self._run_task_direct(task, provider)
+                return
 
             if not self.convo_id:
-                res = requests.post(
+                res = _LOCAL_HTTP.post(
                     f"{SERVER_URL}/api/conversations",
                     json={"title": f"CLI: {task[:36]}", "provider": provider},
                     timeout=10,
@@ -214,20 +257,20 @@ class LivinApp(App):
                 res.raise_for_status()
                 self.convo_id = res.json()["id"]
 
-            msg_res = requests.post(
+            msg_res = _LOCAL_HTTP.post(
                 f"{SERVER_URL}/api/conversations/{self.convo_id}/messages",
                 json={"content": task, "provider": provider, "maxCycles": 100},
                 timeout=10,
             )
             if msg_res.status_code == 404:
-                res = requests.post(
+                res = _LOCAL_HTTP.post(
                     f"{SERVER_URL}/api/conversations",
                     json={"title": f"CLI: {task[:36]}", "provider": provider},
                     timeout=10,
                 )
                 res.raise_for_status()
                 self.convo_id = res.json()["id"]
-                msg_res = requests.post(
+                msg_res = _LOCAL_HTTP.post(
                     f"{SERVER_URL}/api/conversations/{self.convo_id}/messages",
                     json={"content": task, "provider": provider, "maxCycles": 100},
                     timeout=10,
@@ -237,8 +280,8 @@ class LivinApp(App):
             self.active_run_id = run_id
             self.call_from_thread(self.log_line, f"  [{MUTED}]Started run {run_id[:8]} ({escape(provider)})[/]")
 
-            with requests.get(f"{SERVER_URL}/api/runs/{run_id}/events", stream=True, timeout=600) as stream:
-                for raw_line in stream.iter_lines(decode_unicode=True):
+            with _LOCAL_HTTP.get(f"{SERVER_URL}/api/runs/{run_id}/events", stream=True, timeout=600) as stream:
+                for raw_line in stream.iter_lines(chunk_size=1, decode_unicode=True):
                     if not raw_line or not raw_line.startswith("data: "):
                         continue
                     ev = json.loads(raw_line[6:])
@@ -655,8 +698,10 @@ class LivinApp(App):
             self.convo_id = None
             return
         if command == "/stop":
+            if getattr(self, "_direct_stop_event", None) is not None:
+                self._direct_stop_event.set()
             try:
-                res = requests.post(f"{SERVER_URL}/api/runs/stop-all", timeout=5)
+                res = _LOCAL_HTTP.post(f"{SERVER_URL}/api/runs/stop-all", timeout=5)
                 if res.ok:
                     ids = res.json().get("stoppedRunIds", [])
                     self.active_run_id = None
@@ -666,7 +711,8 @@ class LivinApp(App):
             except Exception as exc:
                 self.log_line(f"[{RED}]✗[/] Could not reach server to stop tasks: {escape(str(exc))}")
             return
-        if self._check_and_start_setup():
+        if get_missing_setup_steps():
+            self._check_and_start_setup()
             return
         self.log_line(f"\n[{GOLD}]❯[/] {escape(command)}")
         if command == "/help":
