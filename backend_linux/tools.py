@@ -270,10 +270,16 @@ def press_key(key, delay: float = 0.05) -> None:
 
 def press_keys(*keys, delay: float = 0.05) -> None:
     names = [_vk_to_name(k) for k in keys]
-    # Allow ONLY Ctrl+T on Linux for opening a new browser tab.
-    if set(names) != {"ctrl", "t"}:
+    _allowed = (
+        {"ctrl", "t"},
+        {"ctrl", "c"},
+        {"ctrl", "shift", "c"},
+        {"ctrl", "v"},
+        {"ctrl", "shift", "v"},
+    )
+    if set(names) not in _allowed:
         raise RuntimeError(
-            "Only Ctrl+T (new browser tab) shortcut is allowed on Linux. "
+            "Only Ctrl+T (new tab), Ctrl+C/Ctrl+Shift+C (copy), and Ctrl+V/Ctrl+Shift+V (paste) shortcuts are allowed on Linux. "
             "For everything else, click the visible UI button, icon, tab, or menu."
         )
     pg = _get_pyautogui()

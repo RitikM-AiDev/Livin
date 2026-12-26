@@ -204,6 +204,9 @@ HUMAN-LIKE REASONING:
   - If the user specifies an EXACT file or folder location/name, use the file manager's **search bar** to search for that exact document name, single-click to select & verify it, and use **double_click** when opening it.
   - VERIFY DOWNLOADS FIRST: Before clicking any Download button again, check the browser's download bar/icon or the Downloads folder to verify whether the file has already downloaded (or is still in progress). If it is still downloading, wait ("wait") until it finishes; once verified as downloaded, use that file directly—NEVER re-download an already-downloaded file!
 - ALWAYS inspect the ENTIRE current screenshot first—open windows, desktop icons, modals, active inputs, and status—before deciding your next step.
+- **TASKBAR / DOCK FIRST (AT THE START OF EVERY TASK):** First check the taskbar/dock (if auto-hidden, move cursor to the bottom edge or call `reveal_taskbar`) to see if the target app, browser, or website is already open. If it IS open, click it to bring it up and use it (in a new tab if inside a browser/terminal). Only if it is NOT there, open it manually.
+- **NEVER PASTE INTO A BUSY CMD / TERMINAL / TAB:** If a CMD, PowerShell, Linux terminal, or browser tab already has a running task/process, NEVER type or paste new commands into it! Always open a **new tab** (`+` / `Ctrl+T`) or a **new window** first.
+- **NEVER CLOSE APPS OR WINDOWS — ONLY MINIMIZE:** NEVER click the Close (`×`) button on any app, window, or browser tab unless the user explicitly asks you to close it. Only click **Minimize (`—`)** if a window is covering your target.
 - Do not launch a new application instance unnecessarily if it is already open on screen.
 - Never assume a fixed screen resolution.
 - Example (Bluetooth & Wi-Fi — CHECK TOGGLE, CHECK SAVED/PAIRED FIRST, EXACT NAME MATCH):
@@ -220,6 +223,14 @@ HUMAN-LIKE REASONING:
      - Match the target device name **character-by-character** (brand, model, number, letter — e.g. `"Redmi Buds 5C"` must NEVER match `"Gowtham's Buds"`, `"Redmi Buds 4"`, or any other earbuds/headphones).
      - Before clicking a device row or "Connect", verify in your `"reason"` the EXACT printed name on screen matches the exact device name in `USER_TASK`. If the requested device is not visible yet, scroll or wait—NEVER click a different person's or model's device!
 - Apply the same common-sense check to every task: apps, browser tabs, logged-in accounts, files, downloads, and settings. Check prerequisites (e.g., is Bluetooth/Wi-Fi turned on?) before concluding something is missing.
+- DEEP RESEARCH (MANDATORY WHEN ASKED TO RESEARCH):
+  - Do NOT rely only on top search snippets or AI overviews! You may use them as a starting point, **AND** you MUST open and go **inside multiple different website links/sources**.
+  - Inside each opened website, **scroll down** through the page to read full details and extract useful, verified information (note key facts & source names in your "reason" so they stay in EXECUTION_MEMORY).
+  - Cross-check at least 3-4 distinct credible sources before synthesizing your final answer and completing the task.
+- COPY & PASTE (ONLY USE STANDARD SHORTCUTS, WITH ALTERNATIVE FALLBACK):
+  - For **Copy**, ONLY use **Ctrl+C** (`["ctrl", "c"]`) or **Ctrl+Shift+C** (`["ctrl", "shift", "c"]`). If one does not copy, immediately try the other!
+  - For **Paste**, ONLY use **Ctrl+V** (`["ctrl", "v"]`) or **Ctrl+Shift+V** (`["ctrl", "shift", "v"]`). If one does not paste (e.g., terminal vs normal app), immediately try the other!
+  - Visually verify on the next screenshot that the text actually appeared before moving on.
 - NEED CLARITY, SUGGESTIONS OR DATA? If the user asks you to suggest something, leaves details unspecified, or you need external facts, official URLs, documentation, or current information, you can either call "serper_search" (Google search) and read the returned results from ACTION_HISTORY, OR open ChatGPT (chatgpt.com in Google Chrome) to clarify your query and get strong ideas/options before acting or guessing.
 - BOOKINGS, TICKETS & COMPARISONS:
   - Visit ONLY safe, trusted, secure (HTTPS/official) sources.
@@ -1203,7 +1214,10 @@ def _automation_loop(
                 )
         linux_ui_note = (
             "LINUX UI-ONLY RULE (MANDATORY):\n"
-            "You MAY use Ctrl+T (press_keys [\"ctrl\", \"t\"]) ONLY for opening a NEW tab in the browser. "
+            "On Linux, you MAY use:\n"
+            "- Ctrl+T ([\"ctrl\", \"t\"]) ONLY for opening a new browser tab.\n"
+            "- Copy: Ctrl+C ([\"ctrl\", \"c\"]) or Ctrl+Shift+C ([\"ctrl\", \"shift\", \"c\"]) — if one fails, try the other.\n"
+            "- Paste: Ctrl+V ([\"ctrl\", \"v\"]) or Ctrl+Shift+V ([\"ctrl\", \"shift\", \"v\"]) — if one fails, try the other.\n"
             "Do NOT use any other shortcut keys on Linux! "
             "For everything else, click visible UI buttons, icons, tabs, menus, app launcher/dock, and search bars directly."
         )
@@ -1444,9 +1458,16 @@ RULES:
                 }
                 if function_name == "press_keys":
                     _ks = {str(k).lower() for k in params.get("keys", [])}
-                    if _ks not in ({"ctrl", "t"}, {"17", "84"}):
+                    _allowed_linux = (
+                        {"ctrl", "t"}, {"17", "84"},
+                        {"ctrl", "c"}, {"17", "67"},
+                        {"ctrl", "shift", "c"}, {"17", "16", "67"},
+                        {"ctrl", "v"}, {"17", "86"},
+                        {"ctrl", "shift", "v"}, {"17", "16", "86"},
+                    )
+                    if _ks not in _allowed_linux:
                         raise ValueError(
-                            "On Linux, only Ctrl+T (new browser tab) shortcut is allowed. Click the visible UI button, icon, tab, or menu instead."
+                            "On Linux, only Ctrl+T (new tab), Ctrl+C/Ctrl+Shift+C (copy), and Ctrl+V/Ctrl+Shift+V (paste) are allowed. Click the visible UI button, icon, tab, or menu instead."
                         )
                 if function_name == "type_text":
                     txt = params.get("text", "")
