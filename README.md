@@ -204,28 +204,192 @@ Open **http://localhost:5173** in your browser and start commanding JARVIS.
 
 ---
 
+## 🚀 Installation Guide
+
+Choose your operating system below. Both installers create an isolated Python environment, preserve your saved `.livin_data/` keys on updates/reinstalls, and add the `livin` command to your `PATH`.
+
+<table>
+<tr>
+<th width="50%">🪟 Windows (PowerShell)</th>
+<th width="50%">🐧 Linux (Bash)</th>
+</tr>
+<tr>
+<td>
+
+**One-command install (no cloning required):**
+```powershell
+irm https://raw.githubusercontent.com/RitikM-AiDev/Livin/main/install.ps1 | iex
+```
+
+**Launch:** Restart PowerShell and run:
+```powershell
+livin
+```
+
+</td>
+<td>
+
+**One-command install (no cloning required):**
+```bash
+curl -fsSL https://raw.githubusercontent.com/RitikM-AiDev/Livin/main/backend_linux/install.sh | bash
+```
+
+**Add to `PATH` and launch:**
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+livin
+```
+
+**Recommended Linux packages (Ubuntu/Debian):**
+```bash
+sudo apt install -y ydotool xauth python3-tk scrot wl-clipboard xclip
+```
+
+</td>
+</tr>
+</table>
+
+> [!TIP]
+> On **Ubuntu GNOME Wayland**, Livin automatically runs `backend_linux/display_fix.py` at startup to configure XWayland display access. If GNOME shows a screen-sharing or remote-control permission prompt, click **Allow**.
+
+---
+
+## 🧭 First-Time Setup Guide
+
+When you run `livin` for the first time, the interactive terminal UI (`interface.py`) walks you through onboarding step by step:
+
+```mermaid
+flowchart LR
+    A["1. Screen Recording\nPermission (yes/no)"] --> B["2. Mouse & Keyboard\nControl Permission (yes/no)"]
+    B --> C["3. Telegram Bot\nToken & URL"]
+    C --> D["4. Choose LLM Provider\n& Paste API Key"]
+    D --> E["5. Auto-Start server.py\nhttp://127.0.0.1:47321"]
+    E --> F["Ready! Run tasks in\nterminal or /teleConnect"]
+```
+
+All permissions are saved locally as evidence in **`.livin_data/screen_permission.json`**, and all API keys + Telegram config are stored in **`.livin_data/config.json`**. If any required item is ever removed, Livin automatically re-prompts only for the missing step.
+
+### 🤖 Creating Your Telegram Bot (`@BotFather`)
+
+1. Open Telegram and search for **[@BotFather](https://t.me/BotFather)**.
+2. Send `/newbot`.
+3. Enter a display name (e.g., `Livin`).
+4. Enter a unique username ending in `bot` (e.g., `LivinAssistantBot`).
+5. Copy **both**:
+   - The **Bot API Token** (e.g., `123456789:ABCdef...`)
+   - The **Bot Connection URL** (e.g., `https://t.me/LivinAssistantBot`)
+6. Paste them when prompted in the Livin terminal (token input is hidden).
+
+> 📺 **Reference Video:** [How to Create a Telegram Bot with BotFather](https://www.youtube.com/watch?v=DRilJ2Xj_9U)
+
+> [!NOTE]
+> The Telegram bot stays **OFF by default** when `livin` starts. Run **`/teleConnect`** inside the terminal anytime you want to start listening for Telegram messages. Incoming Telegram messages and completion replies appear in **both** Telegram and the terminal.
+
+---
+
+## 🔑 Supported API Keys
+
+During initial setup, choose **one** LLM provider key. You can add or update any key later using **`/apikeys`**:
+
+| # | Key ID | Provider | Required? |
+| :-: | :--- | :--- | :-: |
+| 1 | `gemini` | Google Gemini | Pick 1 LLM |
+| 2 | `groq` | Groq | Pick 1 LLM |
+| 3 | `grok` | xAI Grok | Pick 1 LLM |
+| 4 | `openai` | OpenAI | Pick 1 LLM |
+| 5 | `claude` | Anthropic Claude | Pick 1 LLM |
+| 6 | `openrouter` | OpenRouter | Pick 1 LLM |
+| 7 | `serper` | Serper.dev (Web Search) | **Optional** |
+
+---
+
+## ⌨️ Terminal Slash Commands
+
+Type `/` inside `livin` to open the interactive command menu:
+
+| Command | Action |
+| :--- | :--- |
+| `/help` | Show all available commands |
+| `/apikeys` | Add or update any LLM key or optional Serper.dev key |
+| `/teleConnect` | Start and connect the Telegram bot server |
+| `/pair` | Update saved Telegram bot URL & token |
+| `/status` | Check permissions, Telegram state, server health & saved keys |
+| `/stop` | Cancel & stop **all** current and previous running tasks |
+| `/new` | Clear the terminal screen & start a fresh conversation |
+| `/exit` | Quit Livin and cleanly stop `server.py` (and Telegram bot) |
+
+---
+
+## 🗑️ Uninstall & Reinstall
+
+<details>
+<summary><b>Windows (PowerShell)</b></summary>
+
+**Stop any running Livin server:**
+```powershell
+Get-NetTCPConnection -LocalPort 8000,47321 -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
+```
+
+**Uninstall (keep API keys, Telegram config & permissions):**
+```powershell
+Remove-Item -Recurse -Force "$env:LOCALAPPDATA\Livin\backend", "$env:LOCALAPPDATA\Livin\bin" -ErrorAction SilentlyContinue
+```
+
+**Full wipe (removes everything including `.livin_data/`):**
+```powershell
+Remove-Item -Recurse -Force "$env:LOCALAPPDATA\Livin" -ErrorAction SilentlyContinue
+$bin = "$env:LOCALAPPDATA\Livin\bin"
+$p = [Environment]::GetEnvironmentVariable("Path", "User")
+$newP = (($p -split ';') | Where-Object { $_ -and $_ -ne $bin }) -join ';'
+[Environment]::SetEnvironmentVariable("Path", $newP, "User")
+```
+
+</details>
+
+<details>
+<summary><b>Linux (Bash)</b></summary>
+
+**Uninstall (keep API keys, Telegram config & permissions):**
+```bash
+rm -rf "$HOME/.local/share/livin/backend" "$HOME/.local/share/livin/backend_linux" "$HOME/.local/share/livin/.venv" "$HOME/.local/bin/livin"
+```
+
+**Full wipe (removes everything including `.livin_data/`):**
+```bash
+rm -rf "$HOME/.local/share/livin" "$HOME/.local/bin/livin"
+```
+
+</details>
+
+---
+
 ## 📁 Project Structure
 
 ```text
 Livin/
 ├── assets/
-│   └── jarvis-banner.svg     # Animated HUD & arc-reactor banner
-├── frontend/                 # ChatGPT-style React + Vite dashboard
-│   ├── src/
-│   │   ├── App.jsx           # Main layout, SSE stream, composer
-│   │   ├── index.css         # Dark glassmorphic UI theme
-│   │   └── components/
-│   │       ├── Sidebar.jsx       # Searchable, grouped chat history
-│   │       ├── MessageBubble.jsx # Response + expandable cycle trace
-│   │       └── ScreenPreview.jsx # Auto-refreshing Live Screen drawer
-│   └── vite.config.js
-├── server.py                 # Zero-dependency HTTP + SSE API & history store
-├── llm_.py                   # Vision agent loop, rules, coordinate resolver
-├── routers.py                # Unified multi-LLM provider router
-├── tools.py                  # DPI-aware Win32 mouse, keyboard, clipboard, paint_tool
-├── extract_ui.py             # UI Automation element extractor (pywinauto)
-├── chat_history.json         # Auto-created persistent conversation history
-└── .env                      # API keys
+│   └── jarvis-banner.svg          # Animated HUD & arc-reactor banner
+├── backend/                       # Windows backend
+│   ├── interface.py               # Textual TUI + onboarding + live SSE view
+│   ├── server.py                  # HTTP/SSE API server (default port 47321)
+│   ├── llm_.py                    # Vision agent loop, grounding & safety rules
+│   ├── routers.py                 # Multi-LLM provider router
+│   ├── setup_store.py             # Local API key, Telegram & permission storage
+│   ├── tools.py                   # Win32 GDI capture, SendInput mouse/keyboard
+│   ├── install.bat                # Windows local installer
+│   ├── telegram/telegram_bot.py   # On-demand Telegram bot (/teleConnect)
+│   └── ui_extractor/              # Windows UIA element extractor
+├── backend_linux/                 # Linux backend
+│   ├── display_fix.py             # Auto XWayland display auth fix (GNOME Wayland)
+│   ├── interface.py               # Textual TUI (Linux)
+│   ├── server.py                  # HTTP/SSE API server (default port 47321)
+│   ├── llm_.py                    # Vision agent loop (Linux UI-only + Ctrl+T/C/V)
+│   ├── tools.py                   # PyAutoGUI + ydotool mouse/screenshot tools
+│   ├── install.sh                 # Linux installer
+│   ├── telegram/telegram_bot.py   # On-demand Telegram bot (/teleConnect)
+│   └── ui_extractor/              # Linux AT-SPI2 element extractor
+├── install.ps1                    # Windows one-command GitHub installer
+└── README.md
 ```
 
 ---
@@ -233,11 +397,14 @@ Livin/
 ## 🛠️ Built-In Agent Actions
 
 ```text
-click(x, y, button)          left_click(x, y)            right_click(x, y)
-move_cursor(x, y)            drag(start_x, ..., end_y)   paint_tool(points=[...])
-scroll(direction, amount)    type_text(text)             paste_text(text, replace)
-copy_to_clipboard(text)      press_key(key)              press_keys(keys)
-long_press_key(key, dur)     write_file(path, content)   wait(seconds)
+click(x, y, button)          double_click(x, y)          left_click(x, y)
+right_click(x, y)            move_cursor(x, y)           drag(start_x, ..., end_y)
+paint_tool(points=[...])     scroll(direction, amount)   type_text(text)
+paste_text(text, replace)    copy_to_clipboard(text)     press_key(key)
+press_keys(keys)             long_press_key(key, dur)    reveal_taskbar()
+maximize_active_window()     screenshot(region, ...)     record_screen(...)
+stop_recording()             serper_search(query)        write_file(path, content)
+wait(seconds)
 ```
 
 ---
@@ -246,7 +413,7 @@ long_press_key(key, dur)     write_file(path, content)   wait(seconds)
 
 <img src="https://capsule-render.vercel.app/api?type=waving&color=0:06b6d4,50:6366f1,100:a855f7&height=110&section=footer" width="100%" alt="footer wave" />
 
-**Made with ⚡ precision for Windows desktop automation.**
+**Made with ⚡ precision for Windows & Linux desktop automation.**
 
 </div>
 
